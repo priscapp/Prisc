@@ -197,9 +197,11 @@ namespace Prisc.UI.VideoEditor.Timeline
     /// <c>DrawingCanvas.OnPointerWheelChanged</c> and issue #68). Hence:
     ///
     /// <list type="bullet">
-    /// <item>Windows — a wheel over a timeline zooms around the pointer, and Shift+wheel pans. The
-    /// rows never scroll vertically (every row is always in view), so no gesture is kept for
-    /// that.</item>
+    /// <item>Windows — a wheel over a timeline zooms around the pointer, and the tilt wheel (or a
+    /// precision touchpad's sideways swipe) pans, split by the latched axis exactly as the Mac
+    /// gesture is. Shift+wheel pans from either axis and Ctrl+wheel zooms from either axis — the
+    /// two conventional modifiers. The rows never scroll vertically (every row is always in view),
+    /// so no gesture is kept for that.</item>
     /// <item>macOS — a two-finger scroll splits by its dominant axis, so the timeline reads it the
     /// way the Windows wheel reads its two: sideways pans, up/down zooms around the pointer
     /// (proportionally, since the deltas arrive as fractions of a notch rather than as whole
@@ -214,7 +216,8 @@ namespace Prisc.UI.VideoEditor.Timeline
         /// user's place and large enough that a few of them cross an order of magnitude.</summary>
         public const double ZoomStepPerNotch = 1.25;
 
-        /// <summary>How far one whole wheel notch pans the Windows Shift+wheel gesture.</summary>
+        /// <summary>How far one whole wheel notch pans on Windows (Shift+wheel, or the tilt
+        /// wheel).</summary>
         public const double WheelScrollPxPerNotch = 60;
 
         /// <summary>
@@ -232,8 +235,8 @@ namespace Prisc.UI.VideoEditor.Timeline
         /// pan below negates it, exactly as <c>ScrollContentPresenter</c> does).
         /// </summary>
         /// <paramref name="axis"/> is the axis the gesture in progress has committed to, from the
-        /// caller's <see cref="TimelineScrollAxisLatch"/>; it is consulted only by the plain macOS
-        /// two-finger branch, the one gesture whose meaning depends on direction.
+        /// caller's <see cref="TimelineScrollAxisLatch"/>; it is consulted only by the unmodified
+        /// gesture, the one whose meaning depends on direction.
         public static TimelineScrollDecision DecideWheel(double deltaX, double deltaY,
             TimelineScrollModifiers modifiers, bool isMacOS,
             TimelineScrollAxis axis = TimelineScrollAxis.Undecided)
@@ -245,17 +248,25 @@ namespace Prisc.UI.VideoEditor.Timeline
 
             if (!isMacOS)
             {
-                // Windows, unchanged: the tilt wheel's X is used only when there is no Y, so a
-                // plain wheel behaves identically whether or not the mouse has one.
                 var notches = deltaY != 0 ? deltaY : deltaX;
                 if (notches == 0)
                     return TimelineScrollDecision.None;
 
+                // Shift+wheel is the universal "scroll sideways" modifier; it pans from whichever
+                // axis arrived, so a tilt wheel under Shift pans too.
                 if ((modifiers & TimelineScrollModifiers.Shift) != 0)
                     return TimelineScrollDecision.Pan(-notches * WheelScrollPxPerNotch);
 
-                // plain wheel, and Ctrl+wheel (the habit): anchored zoom.
-                return TimelineScrollDecision.Zoom(Math.Pow(ZoomStepPerNotch, -notches));
+                // Ctrl+wheel is the universal zoom modifier, so it zooms from either axis.
+                if ((modifiers & TimelineScrollModifiers.Control) != 0)
+                    return TimelineScrollDecision.Zoom(Math.Pow(ZoomStepPerNotch, -notches));
+
+                // Plain wheel: the vertical wheel zooms and the tilt wheel (or a precision
+                // touchpad's sideways swipe) pans. Win32 delivers the two axes as separate
+                // WM_MOUSEWHEEL / WM_MOUSEHWHEEL messages, so a precision touchpad's swipe is a
+                // stream of single-axis events whose minority axis is drift — the same problem the
+                // Mac gesture has, solved by the same latch.
+                return DecideByAxis(deltaX, deltaY, axis, WheelScrollPxPerNotch);
             }
 
             if ((modifiers & (TimelineScrollModifiers.Meta | TimelineScrollModifiers.Control)) != 0)
@@ -290,6 +301,14 @@ namespace Prisc.UI.VideoEditor.Timeline
             // axis when there is no latch keeps a lone event decidable on its own. Once the axis is
             // settled the other component is simply dropped — a horizontal gesture's stray dy does
             // not zoom, and a vertical one's stray dx does not pan.
+            return DecideByAxis(deltaX, deltaY, axis, MacScrollPxPerDelta);
+        }
+
+        /// <summary>The unmodified gesture on both platforms: horizontal pans, vertical zooms around
+        /// the pointer, and only the axis the gesture is committed to acts.</summary>
+        private static TimelineScrollDecision DecideByAxis(double deltaX, double deltaY,
+            TimelineScrollAxis axis, double panPxPerDelta)
+        {
             var isHorizontal = axis switch
             {
                 TimelineScrollAxis.Horizontal => true,
@@ -298,7 +317,7 @@ namespace Prisc.UI.VideoEditor.Timeline
             };
 
             if (isHorizontal)
-                return TimelineScrollDecision.Pan(-deltaX * MacScrollPxPerDelta);
+                return TimelineScrollDecision.Pan(-deltaX * panPxPerDelta);
 
             return deltaY != 0
                 ? TimelineScrollDecision.Zoom(Math.Pow(ZoomStepPerNotch, -deltaY))

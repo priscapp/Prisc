@@ -18,7 +18,7 @@ namespace Prisc.VideoSDK.Tests
             TimelineScrollModifiers mods = TimelineScrollModifiers.None) =>
             TimelineScrollInput.DecideWheel(x, y, mods, mac);
 
-        // -------------------------------------------------------- Windows: exactly as it shipped
+        // ----------------------------------------------------------------------------- Windows
 
         [Fact]
         public void Windows_plain_wheel_zooms_around_the_pointer()
@@ -62,13 +62,42 @@ namespace Prisc.VideoSDK.Tests
         }
 
         [Fact]
-        public void Windows_uses_the_tilt_wheel_only_when_there_is_no_vertical_delta()
+        public void Windows_tilt_wheel_pans_a_whole_notch()
         {
-            // a tilt wheel alone reads as the wheel axis...
-            Assert.Equal(TimelineScrollAction.Zoom, Wheel(1, 0, Win).Action);
-            // ...and is ignored the moment the real wheel is turning, so a tilting hand cannot
-            // change what a notch does.
-            Assert.Equal(Wheel(0, 1, Win), Wheel(-3, 1, Win));
+            // Avalonia's sign convention: a positive delta moves the view towards the origin, so a
+            // tilt to the right (negative X) scrolls forwards in time — the same as Shift+wheel down.
+            var right = Wheel(-1, 0, Win);
+            Assert.Equal(TimelineScrollAction.PanHorizontal, right.Action);
+            Assert.Equal(TimelineScrollInput.WheelScrollPxPerNotch, right.PanPixels, 12);
+            Assert.Equal(-TimelineScrollInput.WheelScrollPxPerNotch, Wheel(1, 0, Win).PanPixels, 12);
+
+            Assert.Equal(Wheel(0, -1, Win, TimelineScrollModifiers.Shift), right);
+        }
+
+        [Fact]
+        public void Windows_ctrl_tilt_zooms_and_shift_tilt_pans()
+        {
+            // the modifiers mean one thing whichever axis delivered the notch
+            Assert.Equal(TimelineScrollAction.Zoom, Wheel(1, 0, Win, TimelineScrollModifiers.Control).Action);
+            Assert.Equal(TimelineScrollAction.PanHorizontal, Wheel(1, 0, Win, TimelineScrollModifiers.Shift).Action);
+        }
+
+        [Fact]
+        public void Windows_precision_touchpad_swipe_is_held_to_one_axis()
+        {
+            // Win32 delivers a precision touchpad's two axes as separate single-axis messages, so a
+            // sideways swipe is a run of X events interleaved with small Y drift events. The latch
+            // must keep those drift events from zooming mid-pan.
+            var latch = new TimelineScrollAxisLatch();
+            var events = new[] { (-0.3, 0.0), (0.0, 0.02), (-0.4, 0.0), (0.0, -0.03), (-0.35, 0.0) };
+            var clock = 1000.0;
+            foreach (var (x, y) in events)
+            {
+                var axis = latch.Resolve(x, y, clock);
+                clock += 8;
+                Assert.NotEqual(TimelineScrollAction.Zoom,
+                    TimelineScrollInput.DecideWheel(x, y, TimelineScrollModifiers.None, Win, axis).Action);
+            }
         }
 
         [Fact]
@@ -179,11 +208,13 @@ namespace Prisc.VideoSDK.Tests
             Assert.Equal(TimelineScrollAction.Zoom, Wheel(0, 1, Win).Action);
             Assert.Equal(TimelineScrollAction.Zoom, Wheel(0, 1, Mac).Action);
             Assert.Equal(Wheel(0, 1, Win).ZoomFactor, Wheel(0, 1, Mac).ZoomFactor, 12);
+        }
 
-            // the horizontal half is where they still differ: a Mac pans on the bare gesture, a
-            // wheel needs Shift for it.
+        [Fact]
+        public void An_unmodified_horizontal_scroll_pans_on_both_platforms()
+        {
             Assert.Equal(TimelineScrollAction.PanHorizontal, Wheel(1, 0, Mac).Action);
-            Assert.Equal(TimelineScrollAction.Zoom, Wheel(1, 0, Win).Action);
+            Assert.Equal(TimelineScrollAction.PanHorizontal, Wheel(1, 0, Win).Action);
         }
 
         // ------------------------------------------------- the axis latch: one swipe, one meaning
@@ -366,7 +397,7 @@ namespace Prisc.VideoSDK.Tests
         public void A_latched_axis_only_governs_the_plain_two_finger_gesture()
         {
             // the modified gestures mean one thing regardless of direction, so a latch left over
-            // from a swipe must not reach them — nor Windows, which has no such gesture at all.
+            // from a swipe must not reach them, on either platform.
             Assert.Equal(TimelineScrollAction.Zoom,
                 TimelineScrollInput.DecideWheel(0, 0.2, TimelineScrollModifiers.Meta, Mac,
                     TimelineScrollAxis.Horizontal).Action);
@@ -375,10 +406,13 @@ namespace Prisc.VideoSDK.Tests
                 TimelineScrollInput.DecideWheel(-0.4, 0, TimelineScrollModifiers.Shift, Mac,
                     TimelineScrollAxis.Vertical).Action);
 
-
             Assert.Equal(TimelineScrollAction.Zoom,
-                TimelineScrollInput.DecideWheel(1, 0, TimelineScrollModifiers.None, Win,
+                TimelineScrollInput.DecideWheel(0, 1, TimelineScrollModifiers.Control, Win,
                     TimelineScrollAxis.Horizontal).Action);
+
+            Assert.Equal(TimelineScrollAction.PanHorizontal,
+                TimelineScrollInput.DecideWheel(0, 1, TimelineScrollModifiers.Shift, Win,
+                    TimelineScrollAxis.Vertical).Action);
         }
 
         [Fact]
