@@ -1,5 +1,6 @@
 //! Process-level helpers (WP-IPC; README section 4.4): the kill-on-close job and the foreground
-//! grant for spawned helpers, the FFmpeg library directory, and the package identity.
+//! grant for spawned helpers, the FFmpeg library directory, the package identity, and the launch
+//! that sheds it.
 
 use std::io;
 
@@ -142,6 +143,81 @@ pub unsafe extern "C" fn prisc_process_package_full_name_windows(out_name: *mut 
     })
 }
 
+/// Windows: starts the UTF-8 absolute path `exe` with `arg_count` arguments, without this
+/// process's package identity: explorer.exe runs the CreateProcess
+/// (`IShellDispatch2::ShellExecute` on the desktop's shell view, `prisc_platform::launch`), so the
+/// child comes up as it does from a shortcut. A process this one creates from inside the sparse
+/// package's external location (the install root) would inherit the identity whatever flags it
+/// passed. The working directory is `exe`'s directory. Returns once Explorer has accepted the
+/// request; there is no handle to the child.
+///
+/// `args` holds the arguments as UTF-8, separated by single NUL bytes (none trailing), each one
+/// exactly as the child's argv will see it: they are quoted here by CommandLineToArgvW rules. With
+/// `arg_count` 0, `args` must be empty; an empty argument is an empty field between separators.
+///
+/// `*out_reached` (written only when the arguments are valid): 0 when Explorer could not be
+/// reached (not running or restarting, another user, off Windows), so nothing was launched and
+/// the caller may carry on another way; 1 once Explorer was asked, so on a failure the error may
+/// have come back after Explorer had already created the process.
+///
+/// Status: `PRISC_OK` (launched); `PRISC_E_INVALID_ARG` for a null pointer with a length, a null
+/// output, text that is not UTF-8, an empty or relative `exe`, a NUL in `exe`, or a field count
+/// that is not `arg_count`; `PRISC_E_OS` with the HRESULT when Explorer could not be reached or
+/// reported a failure (`*out_reached` tells which); `PRISC_E_UNSUPPORTED` off Windows (there is no
+/// package identity to shed).
+///
+/// Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn prisc_process_launch_unpackaged_windows(
+    exe: *const u8,
+    exe_len: usize,
+    args: *const u8,
+    args_len: usize,
+    arg_count: u32,
+    out_reached: *mut u8,
+) -> i32 {
+    panic::guard("prisc_process_launch_unpackaged_windows", || {
+        let out_reached = util::out(out_reached, "out_reached")?;
+        let exe = util::utf8(exe, exe_len, "exe")?;
+        if exe.contains('\0') {
+            return Err(Error::invalid_arg("exe contains a NUL"));
+        }
+        let exe = std::path::Path::new(exe);
+        if !exe.is_absolute() {
+            return Err(Error::invalid_arg(format!("exe is not an absolute path: {}", exe.display())));
+        }
+        let args = split_args(util::utf8(args, args_len, "args")?, arg_count)?;
+        *out_reached = 0;
+        #[cfg(windows)]
+        {
+            imp::launch_unpackaged(exe, &args, out_reached)?;
+            Ok(PRISC_OK)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = args;
+            Err(Error::unsupported("package identity exists only on Windows"))
+        }
+    })
+}
+
+/// The NUL-separated argument list of `prisc_process_launch_unpackaged_windows`, checked against
+/// its count.
+fn split_args(args: &str, count: u32) -> Result<Vec<&str>, Error> {
+    let fields: Vec<&str> = if count == 0 && args.is_empty() {
+        Vec::new()
+    } else {
+        args.split('\0').collect()
+    };
+    if fields.len() != count as usize {
+        return Err(Error::invalid_arg(format!(
+            "args holds {} NUL-separated arguments, arg_count says {count}",
+            fields.len()
+        )));
+    }
+    Ok(fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +240,53 @@ mod tests {
             S::InvalidArg as i32
         );
         assert_eq!(loaded, 7, "a refused call writes nothing");
+    }
+
+    fn launch(exe: &str, args: &[u8], count: u32, reached: &mut u8) -> i32 {
+        unsafe { prisc_process_launch_unpackaged_windows(exe.as_ptr(), exe.len(), args.as_ptr(), args.len(), count, reached) }
+    }
+
+    #[test]
+    fn launch_unpackaged_refuses_bad_arguments() {
+        let exe = if cfg!(windows) {
+            r"C:\Prisc\Prisc.Ui.exe"
+        } else {
+            "/opt/prisc/Prisc.Ui"
+        };
+        let mut reached = 7u8;
+        let null_out =
+            unsafe { prisc_process_launch_unpackaged_windows(exe.as_ptr(), exe.len(), std::ptr::null(), 0, 0, std::ptr::null_mut()) };
+        assert_eq!(null_out, S::InvalidArg as i32);
+        assert_eq!(
+            unsafe { prisc_process_launch_unpackaged_windows(std::ptr::null(), 3, std::ptr::null(), 0, 0, &mut reached) },
+            S::InvalidArg as i32
+        );
+        assert_eq!(launch("", b"", 0, &mut reached), S::InvalidArg as i32);
+        assert_eq!(launch("Prisc.Ui.exe", b"", 0, &mut reached), S::InvalidArg as i32);
+        assert_eq!(launch(exe, b"edit\0a.png", 1, &mut reached), S::InvalidArg as i32);
+        assert_eq!(launch(exe, b"edit", 0, &mut reached), S::InvalidArg as i32);
+        assert_eq!(launch(exe, &[0xFF], 1, &mut reached), S::InvalidArg as i32);
+        assert_eq!(reached, 7, "a refused call writes nothing");
+    }
+
+    #[test]
+    fn splits_the_argument_list_by_count() {
+        assert_eq!(split_args("", 0).unwrap(), Vec::<&str>::new());
+        assert_eq!(split_args("", 1).unwrap(), vec![""]);
+        assert_eq!(split_args("edit\0C:\\a b.png", 2).unwrap(), vec!["edit", "C:\\a b.png"]);
+        assert_eq!(split_args("a\0\0b", 3).unwrap(), vec!["a", "", "b"]);
+        assert!(split_args("a\0", 1).is_err());
+        assert!(split_args("a", 2).is_err());
+    }
+
+    #[test]
+    fn launch_unpackaged_is_unsupported_off_windows() {
+        if cfg!(windows) {
+            return;
+        }
+        let mut reached = 7u8;
+        assert_eq!(launch("/opt/prisc/Prisc.Ui", b"", 0, &mut reached), S::Unsupported as i32);
+        assert_eq!(reached, 0);
     }
 
     #[test]

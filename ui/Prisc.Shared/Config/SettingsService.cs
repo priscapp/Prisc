@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -81,6 +82,13 @@ namespace Prisc.Config
                     var writtenWith = hotkeys.GetValue(nameof(SettingsHotkey.DefaultsVersion), 0);
                     settings.Hotkeys.MigrateDefaults(writtenWith, platform);
                 }
+
+                // the binder adds a file's list items to whatever list the property already holds,
+                // and the presets start out seeded with the defaults — so a file's presets would
+                // land after the four seeds instead of replacing them. Bind the section on its own.
+                var presets = config.GetSection(nameof(SettingsRoot.Editor) + ":" + nameof(SettingsEditor.ImageSavePresets));
+                if (presets.Exists())
+                    settings.Editor.ImageSavePresets = presets.Get<List<ImageSavePreset>>();
 
                 Debug.WriteLine("Settings were loaded from " + path);
                 return settings;

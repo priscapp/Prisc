@@ -46,6 +46,19 @@ namespace Prisc
         [STAThread]
         public static void Main(string[] args)
         {
+            // first of all: an "Open with" launch arrives with the shell extension's package
+            // identity, which must not stay with the app (priscapp/Prisc#83). It hands its
+            // arguments to the running Prisc or to an unpackaged relaunch and exits, before
+            // anything else in this process has started.
+            // Velopack's log is not set up yet this early (VelopackApp.Run below does that), so
+            // its lines are held by AppLog: written to that log here when this process exits, or
+            // flushed once Run has returned when it carries on.
+            if (Prisc.Util.PackagedLaunch.TryHandOff(args))
+            {
+                AppLog.FlushPendingToDefaultLog();
+                return;
+            }
+
             // the legacy migrations (settings copy-forward in the Velopack update hook, sessions at
             // startup) log what they did or skipped to a log that survives a Release build.
             LegacyClowd.LogSink = AppLog.Info;
@@ -75,6 +88,9 @@ namespace Prisc
                     .OnAfterInstallFastCallback(_ =>
                     {
                         AutoStartManager.TrySetEnabled(true);
+                        // the verbs default on (an older settings file that says otherwise is
+                        // reconciled at first startup); the cheap flag writes go first
+                        ShellExtFlags.Sync(new SettingsRoot());
                         SparsePackageManager.TrySetEnabled(true);
                     })
                     // the sparse package embeds the app version, so every update has to re-register
@@ -94,10 +110,12 @@ namespace Prisc
 
                         AutoStartManager.Sync(settings.General.RegisterAutoStart);
 
-                        // the shell entry also goes away when uploads are off, so the update has to
-                        // ask the same combined question the running app does.
+                        // the shell extension is part of the install (its verbs and Open With), so
+                        // it is always re-registered at the new version; the settings only decide
+                        // which of its verbs show, through the flags.
                         ClassicContextMenuCleanup.Run();
-                        SparsePackageManager.Sync(settings.ShouldRegisterExplorerContextMenu);
+                        ShellExtFlags.Sync(settings);
+                        SparsePackageManager.Sync(true);
 
                         // last: it spawns PowerShell, and the hook is killed after 15s, which must
                         // never cost the registrations above. Startup retries whatever it misses.
@@ -109,6 +127,7 @@ namespace Prisc
                     {
                         AutoStartManager.TrySetEnabled(false);
                         ClassicContextMenuCleanup.Run();
+                        ShellExtFlags.Remove();
                         SparsePackageManager.TrySetEnabled(false);
                         LegacyClowdShellCleanup.RunRegistryCleanup();
                         LegacyClowdShellCleanup.RunPackageCleanup();
@@ -116,6 +135,9 @@ namespace Prisc
             }
 
             velopack.Run();
+
+            // the lines logged before Velopack's locator existed (PackagedLaunch)
+            AppLog.FlushPending();
 
             // a macOS install upgraded across the rename still lives at Clowd.app; the first start
             // moves it to Prisc.app and comes back from there with the same arguments.
@@ -157,7 +179,8 @@ namespace Prisc
 
             return args.Where(a => !IsFlag(a, AutoStartedArg)
                                    && !IsFlag(a, LegacySilentUpdateRestartArg)
-                                   && !IsFlag(a, UpdatedRestartArg))
+                                   && !IsFlag(a, UpdatedRestartArg)
+                                   && !IsFlag(a, Prisc.Util.PackagedLaunch.RelaunchedArg))
                        .ToArray();
         }
 
