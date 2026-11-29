@@ -1,0 +1,225 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="using:Prisc.UI.Controls">
+
+    <!--  An editor window's primary action and the flyout under it, shared by both editors: the
+          image editor's Save (a split button once the image has a file) and its menu, the video
+          editor's Render button and preset flyout. Moved here from VideoEditorWindow.axaml, where
+          they were RenderButtonTheme, RenderPresetRowTheme and RenderPresetDeleteTheme.
+
+          Everything is DynamicResource or local to this file: it is merged into the app resources
+          at load, before the icon dictionaries it would otherwise StaticResource from exist.  -->
+
+    <controls:ProgressToArcGeometryConverter x:Key="actionProgressToArc" />
+
+    <!--  The labeled accent button: icon (or the progress ring while ShowProgress), then the
+          label. A ToolButton so the host keeps the progress ring it drives. Sized for the dense
+          chrome, square like its buttons; a host's modern chrome restates the height and radius.  -->
+    <ControlTheme x:Key="AccentActionButtonTheme" TargetType="controls:ToolButton">
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="_bg"
+                        Background="{DynamicResource SemiColorPrimary}"
+                        ClipToBounds="True"
+                        CornerRadius="{TemplateBinding CornerRadius}">
+                    <Panel>
+                        <!--  hover/press read as a white veil over the accent fill, like the 30x30
+                              ToolButtons, rather than a second accent token  -->
+                        <Rectangle Name="_veil" Fill="#26FFFFFF">
+                            <Rectangle.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:0.1" />
+                                </Transitions>
+                            </Rectangle.Transitions>
+                        </Rectangle>
+                        <StackPanel Margin="{TemplateBinding Padding}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Orientation="Horizontal"
+                                    Spacing="7">
+                            <Panel Width="16" Height="16">
+                                <Path Name="_icon"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Data="{TemplateBinding IconPath}"
+                                      Fill="{TemplateBinding Foreground}"
+                                      Stretch="Uniform" />
+                                <!--  the same 16x16 absolute-coordinate ring as ToolButton's  -->
+                                <Grid Name="_progress" IsVisible="False">
+                                    <Ellipse Width="14"
+                                             Height="14"
+                                             HorizontalAlignment="Center"
+                                             VerticalAlignment="Center"
+                                             Stroke="#55FFFFFF"
+                                             StrokeThickness="2" />
+                                    <Path HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Stretch"
+                                          Data="{TemplateBinding Progress, Converter={StaticResource actionProgressToArc}}"
+                                          Stretch="None"
+                                          Stroke="{TemplateBinding Foreground}"
+                                          StrokeLineCap="Round"
+                                          StrokeThickness="2" />
+                                </Grid>
+                            </Panel>
+                            <ContentPresenter VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}"
+                                              FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+
+        <Style Selector="^ /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="^:pointerover /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="^:pressed /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="^:disabled /template/ Border#_bg">
+            <Setter Property="Opacity" Value="0.5" />
+        </Style>
+        <Style Selector="^[ShowProgress=True] /template/ Path#_icon">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="^[ShowProgress=True] /template/ Grid#_progress">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+    </ControlTheme>
+
+    <!--  The menu half of a split accent button: a chevron alone, sitting flush against the
+          labeled half (the host squares off the corners where the two meet). The 1px rule on its
+          leading edge is what reads as the split.  -->
+    <ControlTheme x:Key="AccentActionMenuButtonTheme" TargetType="controls:ToolButton">
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="_bg"
+                        Background="{DynamicResource SemiColorPrimary}"
+                        ClipToBounds="True"
+                        CornerRadius="{TemplateBinding CornerRadius}">
+                    <Panel>
+                        <Rectangle Name="_veil" Fill="#26FFFFFF">
+                            <Rectangle.Transitions>
+                                <Transitions>
+                                    <DoubleTransition Property="Opacity" Duration="0:0:0.1" />
+                                </Transitions>
+                            </Rectangle.Transitions>
+                        </Rectangle>
+                        <Rectangle Width="1"
+                                   Margin="0,6"
+                                   HorizontalAlignment="Left"
+                                   Fill="#59FFFFFF" />
+                        <Path Width="10"
+                              Height="10"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Data="{TemplateBinding IconPath}"
+                              Fill="{TemplateBinding Foreground}"
+                              Stretch="Uniform" />
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+
+        <Style Selector="^ /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="^:pointerover /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="^:pressed /template/ Rectangle#_veil">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="^:disabled /template/ Border#_bg">
+            <Setter Property="Opacity" Value="0.5" />
+        </Style>
+    </ControlTheme>
+
+    <!--  A row of an action flyout: a menu item in all but name — a full-width button with room
+          for a title, a caption under it and a mark on the right. It is a Button so Enter and Space
+          activate the focused row for free; the flyout's own key handler adds Up/Down and Escape.  -->
+    <ControlTheme x:Key="ActionFlyoutRowTheme" TargetType="Button">
+        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="_bg"
+                        Padding="{TemplateBinding Padding}"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="6">
+                    <!--  Foreground is relayed explicitly: an editor window sets a white Foreground
+                          for its dark chrome and popup content inherits it, which would be
+                          invisible on this themed panel.  -->
+                    <ContentPresenter HorizontalAlignment="Stretch"
+                                      Content="{TemplateBinding Content}"
+                                      Foreground="{TemplateBinding Foreground}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+
+        <Style Selector="^:pointerover /template/ Border#_bg">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+        </Style>
+        <Style Selector="^:pressed /template/ Border#_bg">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+        </Style>
+        <!--  the flyout is opened by keyboard as often as by mouse, so the focused row has to look
+              like the hovered one does  -->
+        <Style Selector="^:focus-visible /template/ Border#_bg">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+        </Style>
+    </ControlTheme>
+
+    <!--  The X on a deletable flyout row (the video editor's user render presets): a small
+          borderless target inside the row button, dimmed until hovered so a list of presets does
+          not read as a list of warnings.  -->
+    <ControlTheme x:Key="ActionFlyoutRowDeleteTheme" TargetType="Button">
+        <Setter Property="Width" Value="22" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="_bg"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="4">
+                    <Path Width="9"
+                          Height="9"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Data="{DynamicResource IconClose}"
+                          Fill="{TemplateBinding Foreground}"
+                          Stretch="Uniform" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+
+        <Style Selector="^:pointerover /template/ Border#_bg">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+        </Style>
+        <Style Selector="^:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
+        </Style>
+    </ControlTheme>
+</ResourceDictionary>

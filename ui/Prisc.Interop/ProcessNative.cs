@@ -1,9 +1,10 @@
 using System;
+using System.Collections.Generic;
 
 namespace Prisc.Interop
 {
-    /// <summary>Process-wide native state: the FFmpeg library directory and the package identity
-    /// (<c>prisc_process_*</c>).</summary>
+    /// <summary>Process-wide native state: the FFmpeg library directory, the package identity and the
+    /// launch that sheds it (<c>prisc_process_*</c>).</summary>
     public static unsafe class ProcessNative
     {
         /// <summary>
@@ -44,5 +45,67 @@ namespace Prisc.Interop
             string value = Utf8.Take(ref name);
             return status == InteropStatus.Ok ? value : null;
         }
+
+        /// <summary>
+        /// Starts <paramref name="exePath"/> (absolute) with <paramref name="arguments"/> without this
+        /// process's package identity, by having explorer.exe do the CreateProcess
+        /// (<c>prisc_process_launch_unpackaged_windows</c>). A process this one creates itself from inside
+        /// the sparse package's install root would inherit the identity, and with it the package's
+        /// taskbar identity. Each argument arrives in the child's argv exactly as given (the native side
+        /// quotes them); the working directory is the exe's directory. There is no handle to the child.
+        /// <list type="bullet">
+        /// <item><see cref="UnpackagedLaunchOutcome.Launched"/>: Explorer accepted the request.</item>
+        /// <item><see cref="UnpackagedLaunchOutcome.ExplorerUnreachable"/>: no desktop shell to ask;
+        /// nothing was launched. <paramref name="error"/> says why.</item>
+        /// <item><see cref="UnpackagedLaunchOutcome.ExplorerFailed"/>: Explorer was asked and reported a
+        /// failure, which may have come after it created the process. <paramref name="error"/> carries
+        /// the HRESULT.</item>
+        /// </list>
+        /// Throws <see cref="InteropException"/> for a relative or empty path, a NUL in any string
+        /// (<see cref="InteropStatus.InvalidArg"/>) and off Windows (<see cref="InteropStatus.Unsupported"/>).
+        /// Any thread: the native side scopes its own COM apartment, and an existing STA is fine.
+        /// </summary>
+        public static UnpackagedLaunchOutcome LaunchUnpackaged(string exePath, IReadOnlyList<string> arguments, out InteropException? error)
+        {
+            ArgumentNullException.ThrowIfNull(exePath);
+            ArgumentNullException.ThrowIfNull(arguments);
+            InteropLibrary.Require();
+            byte[] exe = Utf8.Bytes(exePath);
+            // NUL-separated; an argument holding a NUL itself throws, as the field count no longer matches
+            byte[] args = Utf8.Bytes(String.Join('\0', arguments));
+            byte reached = 0;
+            int status;
+            fixed (byte* pExe = exe)
+            fixed (byte* pArgs = args)
+            {
+                status = NativeMethods.prisc_process_launch_unpackaged_windows(pExe, (nuint)exe.Length, pArgs, (nuint)args.Length,
+                    (uint)arguments.Count, &reached);
+            }
+
+            if (status == (int)InteropStatus.Os)
+            {
+                error = Native.Failure(status, nameof(NativeMethods.prisc_process_launch_unpackaged_windows));
+                return reached != 0 ? UnpackagedLaunchOutcome.ExplorerFailed : UnpackagedLaunchOutcome.ExplorerUnreachable;
+            }
+
+            Native.Check(status, nameof(NativeMethods.prisc_process_launch_unpackaged_windows));
+            error = null;
+            return UnpackagedLaunchOutcome.Launched;
+        }
+    }
+
+    /// <summary>How <see cref="ProcessNative.LaunchUnpackaged"/> ended.</summary>
+    public enum UnpackagedLaunchOutcome
+    {
+        /// <summary>Explorer accepted the request; the process starts without package identity.</summary>
+        Launched = 0,
+
+        /// <summary>Explorer could not be reached (not running or restarting, another user): nothing
+        /// was launched, so the caller may carry on another way.</summary>
+        ExplorerUnreachable = 1,
+
+        /// <summary>Explorer was asked and reported a failure; the process may or may not have
+        /// started.</summary>
+        ExplorerFailed = 2,
     }
 }

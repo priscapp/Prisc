@@ -310,6 +310,73 @@ namespace Prisc
             set => Set(value);
         }
 
+        // ---- the image editor's file (C# only: the capture helpers never write these) ----
+
+        /// <summary>Persisted. The full path of the image file this session was opened from
+        /// ("Edit with Prisc", Open With, the <c>edit</c> command), copied into the session as its
+        /// base image. The save dialog starts there; it is never written to without asking. Null
+        /// for a capture.</summary>
+        public string InitialFilePath
+        {
+            get => Get<string>();
+            set
+            {
+                if (Set(value))
+                    OnPropertyChanged(nameof(DocumentFileName));
+            }
+        }
+
+        /// <summary>Persisted. Where the image editor last saved this session (a full path): Save
+        /// overwrites it without asking, and "Edit with Prisc" on that file reopens this session.
+        /// Null until the first save.</summary>
+        public string SaveDestination
+        {
+            get => Get<string>();
+            set
+            {
+                if (Set(value))
+                    OnPropertyChanged(nameof(DocumentFileName));
+            }
+        }
+
+        /// <summary>Persisted. <see cref="SaveDestination"/>'s size and write time right after
+        /// Prisc saved it — how "Edit with Prisc" tells the file Prisc wrote from one changed since.</summary>
+        public FileStamp SaveDestinationStamp
+        {
+            get => Get<FileStamp>();
+            set => Set(value);
+        }
+
+        /// <summary>Persisted. The save preset (<see cref="Prisc.Config.ImageSavePreset.Id"/>) the
+        /// last save to <see cref="SaveDestination"/> used, which Save uses again.</summary>
+        public Guid SavePresetId
+        {
+            get => Get<Guid>();
+            set => Set(value);
+        }
+
+        /// <summary>Records that this session just saved (or rendered) to <paramref name="path"/>:
+        /// it becomes <see cref="SaveDestination"/>, stamped with the file as it is on disk now, so a
+        /// later "Edit with Prisc" on it reopens this session while nothing else has changed it.
+        /// Call it after the write has landed.</summary>
+        public void RecordSave(string path)
+        {
+            SaveDestination = SaveDestinations.Normalize(path) ?? path;
+            SaveDestinationStamp = FileStamp.Read(path);
+        }
+
+        /// <summary>The name of the file this session is the document of: the save destination's,
+        /// or the file it was opened from; null for a capture never saved.</summary>
+        [JsonIgnore]
+        public string DocumentFileName
+        {
+            get
+            {
+                var path = !String.IsNullOrEmpty(SaveDestination) ? SaveDestination : InitialFilePath;
+                return String.IsNullOrEmpty(path) ? null : Path.GetFileName(path);
+            }
+        }
+
         // set for video ("video") sessions; the playable recording file. Normally lives in the
         // user's configured recording output folder, outside this session's directory (issue #50).
         public string VideoPath
@@ -320,6 +387,16 @@ namespace Prisc
                 if (Set(value))
                     RaiseRowAffordances();
             }
+        }
+
+        /// <summary>Persisted. True when <see cref="VideoPath"/> is a render that replaced a file
+        /// already at that path (the user's own clip rendered over, or a file they chose to
+        /// overwrite): the file is the user's, not Prisc's, and deleting this entry never offers
+        /// to delete it (see <see cref="SaveDestinations.IsUserFile"/>).</summary>
+        public bool VideoReplacedUserFile
+        {
+            get => Get<bool>();
+            set => Set(value);
         }
 
         // recorded duration in milliseconds (from the last prisc_recorder status line).

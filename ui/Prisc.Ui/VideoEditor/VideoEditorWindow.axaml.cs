@@ -474,6 +474,12 @@ namespace Prisc.UI.VideoEditor
         /// video player with a notice when in-process playback is unavailable.</summary>
         public static void ShowSession(SessionInfo session) => ShowSession(session, restoring: false);
 
+        /// <summary><see cref="ShowSession(SessionInfo)"/> for a request from outside the app
+        /// ("Edit with Prisc" forwarded from a second process): the window is forced to the
+        /// foreground, which a plain Activate loses to the foreground lock.</summary>
+        internal static void ShowSessionInFront(SessionInfo session) =>
+            ShowSession(session, restoring: false, forceForeground: true);
+
         /// <summary>Reopens an editor that was still open when Prisc last went down without the
         /// user closing it (see <see cref="App.KeepOpenEditorsOnExit"/>) — in the background, like
         /// the image editor's restored windows. The stale marker is dropped first: an editor that
@@ -485,7 +491,7 @@ namespace Prisc.UI.VideoEditor
             ShowSession(session, restoring: true);
         }
 
-        private static void ShowSession(SessionInfo session, bool restoring)
+        private static void ShowSession(SessionInfo session, bool restoring, bool forceForeground = false)
         {
             if (session == null)
                 return;
@@ -511,6 +517,8 @@ namespace Prisc.UI.VideoEditor
                 if (openWnd.WindowState == WindowState.Minimized)
                     openWnd.WindowState = WindowState.Normal;
                 openWnd.Activate();
+                if (forceForeground)
+                    WindowNativeExtensions.ForceForeground(openWnd);
                 return;
             }
 
@@ -556,6 +564,20 @@ namespace Prisc.UI.VideoEditor
 
             wnd.Show();
             wnd.Activate();
+            if (forceForeground)
+                WindowNativeExtensions.ForceForeground(wnd);
+        }
+
+        /// <summary>Closes every editor open on <paramref name="session"/>, which flushes its
+        /// edit and disposes the decoders holding its media open. Returns whether there was one.
+        /// Used before a render replaces a file this session reads (see
+        /// <see cref="VideoRenderManager"/>), which then reopens it.</summary>
+        internal static bool CloseFor(SessionInfo session)
+        {
+            var open = GetOpenEditors().Where(w => ReferenceEquals(w._session, session)).ToList();
+            foreach (var wnd in open)
+                wnd.Close();
+            return open.Count > 0;
         }
 
         /// <summary>
@@ -2356,8 +2378,8 @@ namespace Prisc.UI.VideoEditor
                 });
             }
 
-            var rowTheme = (ControlTheme)this.FindResource("RenderPresetRowTheme");
-            var deleteTheme = (ControlTheme)this.FindResource("RenderPresetDeleteTheme");
+            var rowTheme = (ControlTheme)this.FindResource("ActionFlyoutRowTheme");
+            var deleteTheme = (ControlTheme)this.FindResource("ActionFlyoutRowDeleteTheme");
 
             foreach (var preset in presets)
             {
@@ -2567,7 +2589,11 @@ namespace Prisc.UI.VideoEditor
             // a user preset opens the dialog on its own values; anything else as before
             var lastUser = LastUserPreset();
             var initial = lastUser != null ? RenderPresets.Create(lastUser) : RenderPresets.Create(LastRenderPreset, Settings);
-            var request = await RenderOptionsDialog.ShowAsync(this, info, initial, DefaultRenderOutputPath(initial.Container), IsRecentsSession);
+            // a session saved somewhere before opens the dialog on that file's container too:
+            // an edit last saved as .mkv is offered as .mkv, not renamed to the preset's .mp4.
+            if (IsRecentsSession)
+                initial = initial with { Container = RenderTarget.ContainerFor(SaveDestination, InitialFilePath, initial.Container) };
+            var request = await RenderOptionsDialog.ShowAsync(this, info, initial, SuggestedRenderOutputPath(initial.Container), IsRecentsSession);
             if (request == null)
                 return; // canceled
 
@@ -2606,6 +2632,21 @@ namespace Prisc.UI.VideoEditor
             IsRecentsSession
                 ? VideoRenderManager.GetOutputPath(_session, container)
                 : VideoRenderManager.GetOutputPathBeside(_videoPath, _session?.FilePath, container);
+
+        /// <summary>What the dialog's "Save to" box opens on: where this edit was last saved, else
+        /// the file it was opened from ("Edit with Prisc"), so saving over the original is one
+        /// Enter and an overwrite prompt away, as in any editor. A session with neither, or a
+        /// harness, gets <see cref="DefaultRenderOutputPath"/>. The quick presets keep rendering to
+        /// that default and only the dialog suggests a place.</summary>
+        private string SuggestedRenderOutputPath(VideoContainer container) =>
+            IsRecentsSession
+                ? RenderTarget.SuggestOutputPath(SaveDestination, InitialFilePath, null, container)
+                  ?? DefaultRenderOutputPath(container)
+                : DefaultRenderOutputPath(container);
+
+        // the shared session fields, read in one place so the dialog's two lookups agree
+        private string SaveDestination => _session?.SaveDestination;
+        private string InitialFilePath => _session?.InitialFilePath;
 
         /// <summary>Starts <paramref name="request"/>: through the render manager when this editor
         /// is on a Recents session, in-process when it is not (the dev harnesses).</summary>
@@ -2725,6 +2766,19 @@ namespace Prisc.UI.VideoEditor
             var outputPath = String.IsNullOrEmpty(request.OutputPath)
                 ? DefaultRenderOutputPath(request.Container)
                 : request.OutputPath;
+
+            // the harness keeps its own player open on what it edits and has no session to rebuild
+            // afterwards, so it does not offer the Recents path's render-over-the-original
+            if (RenderTarget.IsInput(project, outputPath))
+            {
+                await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning,
+                    "This edit reads " + Path.GetFileName(outputPath) + ", so the harness can't render over it. Pick another name.",
+                    "Can't render the video");
+                return;
+            }
+
+            // an existing file is only replaced once the render has succeeded (see RenderTarget)
+            var renderPath = RenderTarget.ChooseRenderPath(outputPath, isInput: false);
             var workDir = Path.Combine(Path.GetTempPath(), "prisc-video-edit-" + Guid.NewGuid().ToString("N"));
 
             try
@@ -2732,7 +2786,7 @@ namespace Prisc.UI.VideoEditor
                 Directory.CreateDirectory(workDir);
 
                 var argsPath = ProjectFileWriter.Write(
-                    Path.Combine(workDir, VideoRenderManager.RenderArgsFileName), project, outputPath,
+                    Path.Combine(workDir, VideoRenderManager.RenderArgsFileName), project, renderPath,
                     RenderPresets.ClampCrf(request.Crf),
                     request.HardwareEncoder ? Prisc.VideoSDK.Media.VideoEncoder.Auto : Prisc.VideoSDK.Media.VideoEncoder.Software,
                     Math.Max(0, request.MaxHeight));
@@ -2749,13 +2803,31 @@ namespace Prisc.UI.VideoEditor
                 switch (result.Outcome)
                 {
                     case JobOutcome.Success:
+                        var written = result.OutputPath ?? renderPath;
+                        if (!RenderTarget.SamePath(renderPath, outputPath))
+                        {
+                            try
+                            {
+                                await Task.Run(() => RenderTarget.Replace(written, outputPath));
+                                written = outputPath;
+                            }
+                            catch (RenderReplaceException ex)
+                            {
+                                await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning,
+                                    ex.Message + " The render was left at " + written + ".", "Couldn't replace the video");
+                                break;
+                            }
+                        }
+
                         // the same after-render actions (and the same toast) a real render runs
-                        await RenderAfterActions.RunAsync(this, result.OutputPath ?? outputPath,
+                        await RenderAfterActions.RunAsync(this, written,
                             request.CopyToClipboard, request.ShowInFolder);
                         break;
                     case JobOutcome.Canceled:
+                        DeleteTempRender(renderPath, outputPath);
                         break;
                     default:
+                        DeleteTempRender(renderPath, outputPath);
                         await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Error,
                             String.IsNullOrEmpty(result.Message) ? "The video render failed." : result.Message,
                             "Video render failed");
@@ -2781,6 +2853,20 @@ namespace Prisc.UI.VideoEditor
 
                 try { Directory.Delete(workDir, recursive: true); }
                 catch {; }
+            }
+        }
+
+        /// <summary>A harness render that did not finish leaves its temporary file behind when the
+        /// tool was killed rather than asked to stop. The target itself is never touched.</summary>
+        private static void DeleteTempRender(string renderPath, string outputPath)
+        {
+            if (RenderTarget.SamePath(renderPath, outputPath))
+                return;
+
+            try { File.Delete(renderPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Failed to delete the temporary render: " + ex.Message);
             }
         }
 

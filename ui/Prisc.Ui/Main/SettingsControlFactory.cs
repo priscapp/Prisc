@@ -252,6 +252,11 @@ namespace Prisc.UI.Config
         /// <param name="reset">The section's header Reset, which the row joins; null on a flat page.</param>
         private void AddRow(SettingsRowsPanel panel, PropertyDescriptor pd, SettingsGroupReset reset = null)
         {
+            // "Edit with Prisc" is a verb of the shell extension, which only an installed copy on
+            // Windows 11 registers: without it there is nothing for the checkbox to show or hide
+            if (_obj is SettingsEditor && pd.Name == nameof(SettingsEditor.RegisterExplorerEditVerb) && !SparsePackageManager.IsSupported)
+                return;
+
             var description = GetFirstAttributeOrDefault<DescriptionAttribute>(pd)?.Description;
 
             // the image editor's tool styles are a list too big for the editor column: it goes
@@ -265,6 +270,21 @@ namespace Prisc.UI.Config
                 block = tools;
                 joinReset = row => reset?.AddCustom(() => !tools.HasChanges, tools.ResetAll, row,
                     signal: tools, signalProperty: ToolDefaultsList.HasChangesProperty);
+            }
+            // the save presets are an accordion list too, reset as a whole by the Saving header
+            else if (_obj is SettingsEditor presetSettings && pd.Name == nameof(SettingsEditor.ImageSavePresets))
+            {
+                var presets = new ImageSavePresetsList(presetSettings);
+                block = presets;
+                joinReset = row => reset?.AddCustom(() => presets.IsDefault, presets.ResetAll, row,
+                    signal: presets, signalProperty: ImageSavePresetsList.IsDefaultProperty);
+            }
+            // the two default presets are picked by name from that list, following it live
+            else if (_obj is SettingsEditor pickSettings
+                     && pd.Name is nameof(SettingsEditor.DefaultSavePresetId) or nameof(SettingsEditor.DefaultCopyPresetId))
+            {
+                editor = ImageSavePresetComboBinding(pickSettings, pd);
+                joinReset = row => reset?.AddProperty(_obj, pd, row);
             }
             // ...and so is the keystroke style picker (the inspector's own control), which edits
             // the style row together with its hidden theme and custom-look values; its reset is
@@ -775,6 +795,55 @@ namespace Prisc.UI.Config
         {
             control.Bind(property, CreateBinding(pd.Name, converter));
             return control;
+        }
+
+        /// <summary>A dropdown of the image editor's save presets, by name, for a preset-id property
+        /// (<see cref="SettingsEditor.DefaultSavePresetId"/> / <see cref="SettingsEditor.DefaultCopyPresetId"/>).
+        /// It follows the preset list live (the list editor above replaces it on every edit). An id
+        /// whose preset was deleted shows the first preset, which is what the editor falls back to,
+        /// without writing anything until the user picks.</summary>
+        private static Control ImageSavePresetComboBinding(SettingsEditor editor, PropertyDescriptor pd)
+        {
+            var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            combo.ItemTemplate = new FuncDataTemplate<ImageSavePreset>((o, ns) => ComboItemText(o?.DisplayName));
+
+            var reloading = false;
+            void Reload()
+            {
+                reloading = true;
+                try
+                {
+                    var items = editor.ImageSavePresets.Where(p => p != null).ToList();
+                    combo.ItemsSource = items;
+                    combo.SelectedItem = ImageSaveFormats.Find(items, (Guid)pd.GetValue(editor)) ?? items.FirstOrDefault();
+                }
+                finally
+                {
+                    reloading = false;
+                }
+            }
+
+            void OnChanged(object sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName is null or nameof(SettingsEditor.ImageSavePresets) || e.PropertyName == pd.Name)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(Reload);
+            }
+
+            // the settings object outlives the page: watch it only while the dropdown is shown
+            combo.AttachedToVisualTree += (_, _) =>
+            {
+                editor.PropertyChanged += OnChanged;
+                Reload();
+            };
+            combo.DetachedFromVisualTree += (_, _) => editor.PropertyChanged -= OnChanged;
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (!reloading && combo.SelectedItem is ImageSavePreset preset && (Guid)pd.GetValue(editor) != preset.Id)
+                    pd.SetValue(editor, preset.Id);
+            };
+
+            Reload();
+            return new PreferredWidthBox(280, combo);
         }
 
         /// <summary>A dropdown of live audio devices for a string device-id property. The list is

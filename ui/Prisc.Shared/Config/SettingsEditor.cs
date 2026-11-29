@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 using Avalonia.Media;
@@ -299,6 +301,83 @@ namespace Prisc.Config
             set => Set(ref _tools, value);
         }
 
+        /// <summary>The ways the editor can write the canvas to a file, in the order the save
+        /// dialog and the Save menu list them. Never empty once loaded (see
+        /// <see cref="ImageSavePresets"/>'s setter). Replace the list rather than mutating it, so
+        /// the change is raised; the presets are records, so an edit is a <c>with</c> copy.</summary>
+        [Category("Saving")]
+        [DisplayName("Save presets")]
+        [Description("Each preset is a file type in the save dialog and a row under Save's menu. Pick the ones Save and Copy use below.")]
+        public List<ImageSavePreset> ImageSavePresets
+        {
+            get => _imageSavePresets;
+            set => Set(ref _imageSavePresets, value is { Count: > 0 } ? value : ImageSavePreset.CreateDefaults());
+        }
+
+        /// <summary>The preset the save dialog starts on for a new file. When the preset is
+        /// deleted, the first one stands in (<see cref="ResolveSavePreset"/>).</summary>
+        [Category("Saving")]
+        [DisplayName("Save with")]
+        [Description("The file type the save dialog starts on for a new image.")]
+        public Guid DefaultSavePresetId
+        {
+            get => _defaultSavePresetId;
+            set => Set(ref _defaultSavePresetId, value);
+        }
+
+        /// <summary>The preset Copy encodes the clipboard image with (and the file it offers
+        /// alongside it). When the preset is deleted, the first one stands in.</summary>
+        [Category("Saving")]
+        [DisplayName("Copy with")]
+        [Description("Copy shrinks and compresses the image the same way, and also puts it on the clipboard as a file, so chat apps attach the smaller file.")]
+        public Guid DefaultCopyPresetId
+        {
+            get => _defaultCopyPresetId;
+            set => Set(ref _defaultCopyPresetId, value);
+        }
+
+        /// <summary>
+        /// Default for <see cref="RegisterExplorerEditVerb"/>: the same as the upload entry's
+        /// (<see cref="SettingsGeneral.DefaultRegisterExplorerContextMenu"/>) — Windows-only, and
+        /// never in debug builds, which are not installed and so cannot register anything.
+        /// </summary>
+        public static bool DefaultRegisterExplorerEditVerb { get; } =
+#if DEBUG
+            false;
+#else
+            OperatingSystem.IsWindows();
+#endif
+
+        /// <summary>"Edit with Prisc" in Explorer's right-click menu: the shell extension's edit
+        /// verb, shown or hidden by the <c>EditVerb</c> flag (the extension itself, with Prisc's
+        /// "Open with" entries, is registered whenever Prisc is installed). macOS has no such verb;
+        /// it lists Prisc under Open With from the bundle's own document types.</summary>
+        [Category("Saving")]
+        [HiddenOnMacOS]
+        [DisplayName("Add 'Edit with Prisc' to Explorer")]
+        [Description("Shows 'Edit with Prisc' when you right-click an image or a video in Explorer. Prisc is listed under 'Open with' either way; your default apps are not changed.")]
+        public bool RegisterExplorerEditVerb
+        {
+            get => _registerExplorerEditVerb;
+            set => Set(ref _registerExplorerEditVerb, value);
+        }
+
+        /// <summary>The preset the save dialog starts on: <see cref="DefaultSavePresetId"/>'s, or
+        /// the first when that one was deleted.</summary>
+        public ImageSavePreset ResolveSavePreset() => ResolvePreset(DefaultSavePresetId);
+
+        /// <summary>The preset Copy uses: <see cref="DefaultCopyPresetId"/>'s, or the first when
+        /// that one was deleted.</summary>
+        public ImageSavePreset ResolveCopyPreset() => ResolvePreset(DefaultCopyPresetId);
+
+        private ImageSavePreset ResolvePreset(Guid id)
+        {
+            var presets = ImageSavePresets;
+            return ImageSaveFormats.Find(presets, id)
+                   ?? presets.FirstOrDefault(p => p != null)
+                   ?? ImageSavePreset.CreateDefaults()[0];
+        }
+
         [Category("Sessions")]
         [DisplayName("Delete sessions after")]
         [Description("Remove captures older than this from Recent, except starred items.")]
@@ -371,5 +450,9 @@ namespace Prisc.Config
         private EditorLayout _editorLayout = EditorLayout.Modern;
         private ToolbarOverflow _editorToolbarOverflow = ToolbarOverflow.Wrap;
         private bool _captureMediaKeys;
+        private List<ImageSavePreset> _imageSavePresets = ImageSavePreset.CreateDefaults();
+        private Guid _defaultSavePresetId = ImageSavePreset.MaximumQualityId;
+        private Guid _defaultCopyPresetId = ImageSavePreset.MaximumQualityId;
+        private bool _registerExplorerEditVerb = DefaultRegisterExplorerEditVerb;
     }
 }

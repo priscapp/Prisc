@@ -1,8 +1,12 @@
-//! Windows halves of `prisc_process_*`: the kill-on-close job, the FFmpeg DLL directory and the
-//! package identity. The foreground grant has no half here: it is `prisc_platform::foreground`.
+//! Windows halves of `prisc_process_*`: the kill-on-close job, the FFmpeg DLL directory, the
+//! package identity and the unpackaged launch. The foreground grant has no half here: it is
+//! `prisc_platform::foreground`.
 
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::OnceLock;
+
+use prisc_platform::launch::{self, LaunchError};
 
 use windows::Win32::Foundation::{CloseHandle, APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
@@ -14,6 +18,7 @@ use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows_core::{PCWSTR, PWSTR};
 
 use crate::error::{Error, Result};
+use crate::platform::windows::com::ScopedApartment;
 use crate::platform::windows::os_error;
 
 /// The process-wide job: its HANDLE as an integer (HANDLE is not `Sync`), or the latched failure
@@ -96,6 +101,30 @@ pub(crate) fn package_full_name() -> Result<Option<String>> {
 /// `APPMODEL_ERROR_*` or `ERROR_*` value, not an HRESULT), so the caller reports it as is.
 fn package_error(code: u32, call: &str) -> Error {
     Error::os(i64::from(code), format!("{call} failed ({code})."))
+}
+
+/// Asks explorer.exe to start `exe` with `args` (quoted here) from the exe's directory, so the new
+/// process has no package identity (`prisc_platform::launch::via_explorer`). `reached` is set to 1
+/// once Explorer was asked, before the outcome is known; it stays 0 when Explorer could not be
+/// reached, which proves nothing was launched.
+pub(crate) fn launch_unpackaged(exe: &Path, args: &[&str], reached: &mut u8) -> Result<()> {
+    let _apartment = ScopedApartment::multithreaded()?;
+    let cwd = exe.parent().unwrap_or(exe);
+    let launch_error = |e: &std::io::Error, what: &str| {
+        let code = e.raw_os_error().unwrap_or(0);
+        Error::os(i64::from(code), format!("{what} (0x{:08X}): {e}", code as u32))
+    };
+    match launch::via_explorer(exe, &launch::join_args(args), cwd) {
+        Ok(()) => {
+            *reached = 1;
+            Ok(())
+        }
+        Err(LaunchError::Unreachable(e)) => Err(launch_error(&e, "Explorer's desktop shell could not be reached")),
+        Err(LaunchError::Execute(e)) => {
+            *reached = 1;
+            Err(launch_error(&e, "Explorer failed to launch the process"))
+        }
+    }
 }
 
 #[cfg(test)]

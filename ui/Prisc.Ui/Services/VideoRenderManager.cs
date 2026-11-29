@@ -358,20 +358,22 @@ namespace Prisc.UI.Services
             // the old entry goes, so the free name it picks is one no file on disk holds.
             var outputPath = String.IsNullOrEmpty(request.OutputPath) ? GetOutputPath(source, request.Container) : request.OutputPath;
 
-            // …a finished one is replaced: its Recents row always, but the file it wrote only when
-            // this render is about to write over that very path anyway. Now that the dialog lets the
-            // user name the output, the previous file can be one they chose, kept and already
-            // shared — re-rendering the edit under a different name must not delete it behind their
-            // back. A render that does reuse the name was confirmed by the dialog's overwrite prompt.
-            if (existing != null)
-            {
-                var previousOutput = existing.VideoPath;
-                DeleteQuietly(existing);
+            // a file already at that path is never written over directly. The render goes to a
+            // temporary file beside it and replaces it only once it has succeeded (see
+            // RenderTarget), so a failed or canceled render leaves the file as it was. That
+            // matters most when the file is one this very edit reads (rendering an edit of
+            // clip.mp4 back over clip.mp4): the tool would otherwise truncate its own input.
+            var replacesInput = RenderTarget.IsInput(project, outputPath);
+            var renderPath = RenderTarget.ChooseRenderPath(outputPath, replacesInput);
 
-                if (!String.IsNullOrEmpty(previousOutput) &&
-                    String.Equals(previousOutput, outputPath, StringComparison.OrdinalIgnoreCase))
-                    DeletePartialOutput(previousOutput);
-            }
+            // …a finished one is replaced: its Recents row always, but the file it wrote only when
+            // this render writes over that very path, which the temporary file above does at the
+            // end, not now. Now that the dialog lets the user name the output, the previous file can
+            // be one they chose, kept and already shared: re-rendering the edit under a different
+            // name must not delete it behind their back. A render that does reuse the name was
+            // confirmed by the dialog's overwrite prompt.
+            if (existing != null)
+                DeleteQuietly(existing);
 
             SessionInfo session;
             try
@@ -389,7 +391,7 @@ namespace Prisc.UI.Services
             string renderArgsPath;
             try
             {
-                renderArgsPath = WriteProjectArgs(session, project, outputPath, request);
+                renderArgsPath = WriteProjectArgs(session, project, renderPath, request);
             }
             catch (Exception ex)
             {
@@ -405,7 +407,8 @@ namespace Prisc.UI.Services
             runner.ProgressChanged += (s, percent) => render.SetProgress(percent);
             session.ActiveRender = render;
 
-            _ = RenderAsync(source, session, render, runner, renderArgsPath, outputPath, request);
+            var target = new RenderDestination(outputPath, renderPath, replacesInput);
+            _ = RenderAsync(source, session, render, runner, target, request);
             return session;
         }
 
@@ -547,8 +550,17 @@ namespace Prisc.UI.Services
             }
         }
 
+        /// <summary>Where one render ends up. <see cref="OutputPath"/> is the file the user asked for,
+        /// and <see cref="RenderPath"/> is where the tool writes, which is the same path unless a
+        /// file was already there (see <see cref="RenderTarget.ChooseRenderPath"/>).
+        /// <see cref="ReplacesInput"/> says that file is one the edit itself reads.</summary>
+        private sealed record RenderDestination(string OutputPath, string RenderPath, bool ReplacesInput)
+        {
+            public bool ViaTemp => !RenderTarget.SamePath(OutputPath, RenderPath);
+        }
+
         private static async Task RenderAsync(SessionInfo source, SessionInfo session, VideoRender render,
-            JobRunner runner, string renderArgsPath, string outputPath, RenderRequest request)
+            JobRunner runner, RenderDestination target, RenderRequest request)
         {
             JobRunResult result;
             try
@@ -567,11 +579,11 @@ namespace Prisc.UI.Services
                 runner.Dispose();
             }
 
-            await Dispatcher.UIThread.InvokeAsync(() => FinishAsync(source, session, render, outputPath, result, request));
+            await Dispatcher.UIThread.InvokeAsync(() => FinishAsync(source, session, render, target, result, request));
         }
 
         private static async Task FinishAsync(SessionInfo source, SessionInfo session, VideoRender render,
-            string outputPath, JobRunResult result, RenderRequest request)
+            RenderDestination target, JobRunResult result, RenderRequest request)
         {
             // the entry stops being an in-progress row here whatever happened next.
             if (ReferenceEquals(session.ActiveRender, render))
@@ -582,12 +594,29 @@ namespace Prisc.UI.Services
                 case JobOutcome.Success:
                     ReportReadbackFallbackOnce(result.Diagnostics);
 
-                    // the tool reports the path it actually wrote; trust it over the one we asked for.
-                    if (!String.IsNullOrEmpty(result.OutputPath) && IsLive(session))
+                    // the tool reports the path it actually wrote; trust it over the one we asked
+                    // for. A render to a temporary file still has to take the target's place.
+                    var writtenPath = String.IsNullOrEmpty(result.OutputPath) ? target.RenderPath : result.OutputPath;
+                    if (target.ViaTemp)
+                    {
+                        writtenPath = await CommitAsync(source, writtenPath, target, keepSource: !request.DeleteSession);
+                        if (writtenPath == null)
+                        {
+                            // nothing of the render survived to point the entry at
+                            DeleteQuietly(session);
+                            break;
+                        }
+                    }
+
+                    if (IsLive(session))
                     {
                         try
                         {
-                            session.VideoPath = result.OutputPath;
+                            session.VideoPath = writtenPath;
+                            // a render that took the place of a file already there wrote into the
+                            // user's file: Recents must never offer to delete it with this entry.
+                            // One kept aside under a new name is Prisc's own.
+                            session.VideoReplacedUserFile = target.ViaTemp && RenderTarget.SamePath(writtenPath, target.OutputPath);
                             // same as the GIF path: the entry has been showing a copy of the source
                             // recording's poster since it appeared. The rendered file is the content.
                             session.NotifyContentChanged();
@@ -598,10 +627,13 @@ namespace Prisc.UI.Services
                         }
                     }
 
+                    // the edit now has somewhere it was saved: "Edit with Prisc" on that file finds
+                    // this session again, and the next render dialog offers the same place.
+                    RecordSaveDestination(source, writtenPath);
+
                     // the after-render actions belong to this render only — they are what the user
                     // ticked in the dialog (or last ticked, for a preset render), not a standing
                     // preference the next render re-reads. The toast says which of them ran.
-                    var writtenPath = String.IsNullOrEmpty(result.OutputPath) ? outputPath : result.OutputPath;
                     await RenderAfterActions.RunAsync(null, writtenPath,
                         request.CopyToClipboard, request.ShowInFolder);
 
@@ -611,12 +643,13 @@ namespace Prisc.UI.Services
 
                 case JobOutcome.Canceled:
                     DeleteQuietly(session);
-                    DeletePartialOutput(outputPath);
+                    // the temporary file when there is one: the target itself was never touched
+                    DeletePartialOutput(target.RenderPath);
                     break;
 
                 default:
                     DeleteQuietly(session);
-                    DeletePartialOutput(outputPath);
+                    DeletePartialOutput(target.RenderPath);
 
                     var message = String.IsNullOrEmpty(result.Message) ? "The video render failed." : result.Message;
                     var report = String.IsNullOrEmpty(result.Diagnostics)
@@ -642,6 +675,151 @@ namespace Prisc.UI.Services
             if (line == null || System.Threading.Interlocked.Exchange(ref _readbackFallbackReported, 1) != 0)
                 return;
             SentryConfig.CaptureHandled(new InvalidOperationException(line.Trim()), "render.readback-fallback");
+        }
+
+        /// <summary>
+        /// Moves a finished render from its temporary file over the target the user asked for, and
+        /// returns the path the video now has. That is the target, or a free name beside it
+        /// (<c>clip-edited.mp4</c>) when the target could not be replaced, which the user is told
+        /// about. It is null when not even that worked, and the temporary file is gone either way.
+        ///
+        /// When the target is a file the edit reads, this session's own editor is holding it open
+        /// (FFmpeg opens without delete sharing, so the rename would be refused). The editor is
+        /// closed first, which flushes the edit and disposes every decoder, and is reopened
+        /// afterwards. A target some other program holds stays locked through the retries and
+        /// ends in the keep-aside branch. Another Prisc session that imported the same file counts
+        /// as another program here.
+        ///
+        /// After a successful replace the session is rebuilt over the new file (see
+        /// <see cref="ResetOntoRenderedFileAsync"/>) unless it is about to be deleted
+        /// (<paramref name="keepSource"/> false: the dialog's "Delete session").
+        /// </summary>
+        private static async Task<string> CommitAsync(SessionInfo source, string tempPath, RenderDestination target,
+            bool keepSource)
+        {
+            var reopen = target.ReplacesInput && IsLive(source) && VideoEditorWindow.CloseFor(source);
+            try
+            {
+                try
+                {
+                    await Task.Run(() => RenderTarget.Replace(tempPath, target.OutputPath));
+                }
+                catch (RenderReplaceException ex)
+                {
+                    Debug.WriteLine("Render could not replace its target: " + ex.InnerException);
+                    var kept = KeepAside(tempPath, target.OutputPath);
+                    await NiceDialog.ShowNoticeAsync(null, NiceDialogIcon.Warning,
+                        ex.Message + (kept != null
+                            ? Environment.NewLine + Environment.NewLine + "The rendered video was saved as "
+                              + Path.GetFileName(kept) + " instead."
+                            : ""),
+                        "Couldn't replace the video");
+                    return kept;
+                }
+
+                if (target.ReplacesInput && keepSource && IsLive(source))
+                    await ResetOntoRenderedFileAsync(source, target.OutputPath);
+
+                return target.OutputPath;
+            }
+            finally
+            {
+                if (reopen && IsLive(source))
+                    VideoEditorWindow.ShowSession(source);
+            }
+        }
+
+        /// <summary>Keeps a render that could not replace its target under a free name beside it,
+        /// or deletes it when even that fails. Returns the kept path or null.</summary>
+        private static string KeepAside(string tempPath, string target)
+        {
+            try
+            {
+                var aside = RenderTarget.KeepAsideName(target);
+                File.Move(tempPath, aside);
+                return aside;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Failed to keep the rendered video aside: " + ex);
+                SentryConfig.CaptureHandled(ex, "render.keep-aside");
+                DeletePartialOutput(tempPath);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds <paramref name="source"/> over the file a render of it just replaced.
+        ///
+        /// That file now holds the edit, flattened: every trim, effect and overlay the timeline
+        /// describes is baked into its frames. Leaving the timeline as it was would apply all of
+        /// it a second time on top: a five-second trim would trim five more seconds, a text card
+        /// would be drawn twice. Relinking cannot help, since the original frames are gone, and
+        /// keeping a copy of them would mean copying the user's file into the session behind their
+        /// back. So the session starts over the way a fresh "Edit with Prisc" of the file would:
+        /// <list type="bullet">
+        /// <item>A <b>project</b> becomes the replaced file alone, imported at time zero
+        /// (<see cref="SingleFileProject"/>).</item>
+        /// <item>A <b>recording</b> whose own file was replaced forgets its saved edit and the
+        /// recorder's description of the old file's tracks and capture data, so the next open
+        /// builds a fresh edit from the file as it is now.</item>
+        /// </list>
+        /// The undo history goes with the old timeline (the editor was closed for the replace).
+        /// Edits made in the editor after the render started are dropped too: they were made
+        /// against frames that no longer exist. Best-effort. A failure here leaves the old edit in
+        /// place, which is logged, because the render itself has succeeded.
+        /// </summary>
+        private static async Task ResetOntoRenderedFileAsync(SessionInfo source, string path)
+        {
+            try
+            {
+                var editDoc = SingleFileProject.EditDocPathOf(source);
+                if (source.IsVideoProject)
+                {
+                    var (project, problem) = await SingleFileProject.BuildAsync(path);
+                    if (project == null)
+                        throw new InvalidOperationException(problem);
+                    if (!IsLive(source))
+                        return;
+
+                    SingleFileProject.Write(editDoc, project);
+                }
+                else
+                {
+                    if (File.Exists(editDoc))
+                        File.Delete(editDoc);
+
+                    source.WebcamTrack = null;
+                    source.AudioTracks = null;
+                    source.InputCapturePath = null;
+                    source.WindowCapturePath = null;
+                }
+
+                source.NotifyContentChanged();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Failed to rebuild the session over its rendered file: " + ex);
+                SentryConfig.CaptureHandled(ex, "render.reset-session");
+            }
+        }
+
+        /// <summary>Remembers where <paramref name="source"/>'s edit was last saved to.</summary>
+        private static void RecordSaveDestination(SessionInfo source, string writtenPath)
+        {
+            if (String.IsNullOrEmpty(writtenPath) || !IsLive(source))
+                return;
+
+            try
+            {
+                // the stamp is read now, after any replace, so it is the file "Edit with Prisc"
+                // will find: unchanged since this render is what lets it reopen without asking
+                source.RecordSave(writtenPath);
+            }
+            catch (ObjectDisposedException)
+            {
+                // deleted while the render was finishing
+            }
         }
 
         /// <summary>The dialog's "Delete session", run once the render has succeeded. Skipped (the

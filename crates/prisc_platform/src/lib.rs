@@ -6,6 +6,8 @@
 //! - [`input`]: whether a key or mouse button is physically down (Windows VK, mouse-button VKs
 //!   included, or macOS CGKeyCode), and whether Secure Event Input is on.
 //! - [`foreground`]: the Windows foreground grant (`AllowSetForegroundWindow`).
+//! - [`launch`]: starting a process without this process's MSIX package identity, through
+//!   Explorer (the shell extension's launches, and Prisc.Ui's relaunch after an Open With).
 //!
 //! Every function exists on every OS (Linux included) and never prompts unless its name says
 //! `request`. Where a concept does not exist on an OS the answer is the truthful one
@@ -13,4 +15,5 @@
 
 pub mod foreground;
 pub mod input;
+pub mod launch;
 pub mod permissions;

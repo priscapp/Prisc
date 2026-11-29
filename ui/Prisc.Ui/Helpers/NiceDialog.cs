@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -189,63 +190,99 @@ namespace Prisc.UI.Helpers
             return null;
         }
 
-        public static async Task<string> ShowSaveImageDialog(Visual parent, Bitmap bitmap, string directory, string filePattern)
+        /// <summary>Where a save dialog said to save, and as which preset.</summary>
+        public sealed record SaveImageChoice(string Path, ImageSavePreset Preset);
+
+        /// <summary>
+        /// The image editor's save dialog: one file type per save preset ("Maximum quality (PNG)"),
+        /// opening on <paramref name="preselected"/> in <paramref name="directory"/> with
+        /// <paramref name="fileName"/> (no extension) filled in. The type the user leaves picked is
+        /// the preset; where the platform cannot say which that was (<see cref="SaveFilePickerResult.SelectedFileType"/>
+        /// is null), it is inferred from the extension the file ended up with. Either way the
+        /// returned path carries the preset's extension: a name typed with another one is renamed
+        /// (and a file already there under the new name is confirmed, the OS having only asked about
+        /// the name it saw). Writes nothing; null when cancelled.
+        /// </summary>
+        public static async Task<SaveImageChoice> ShowSaveImagePresetDialog(Visual parent, IReadOnlyList<ImageSavePreset> presets,
+            ImageSavePreset preselected, string directory, string fileName)
         {
+            if (presets == null || presets.Count == 0)
+                throw new ArgumentException("There is no save preset to save with.", nameof(presets));
+
             using var storage = GetOrCreateWindowStorage(parent);
             var provider = storage.Provider;
 
             if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 directory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
-            filePattern ??= SettingsCapture.DefaultFilenamePattern;
-            filePattern = Path.GetFileNameWithoutExtension(filePattern);
+            var types = presets.Select(p => new FilePickerFileType(p.DisplayName)
+            {
+                Patterns = ImageSaveFormats.Extensions(p.Format).Select(e => "*." + e).ToArray(),
+                MimeTypes = new[] { ImageSaveFormats.MimeType(p.Format) },
+                AppleUniformTypeIdentifiers = new[] { ImageSaveFormats.AppleUniformTypeIdentifier(p.Format) },
+            }).ToList();
 
-            string fileName;
-            try
-            {
-                fileName = PathConstants.GetFreePatternFileName(directory, filePattern);
-            }
-            catch
-            {
-                fileName = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-            }
+            var offeredIndex = IndexOfPreset(presets, preselected);
+            var offered = offeredIndex >= 0 ? presets[offeredIndex] : presets[0];
+            var offeredType = types[Math.Max(0, offeredIndex)];
 
             var options = new FilePickerSaveOptions
             {
                 Title = "Save Image",
                 SuggestedFileName = fileName,
-                DefaultExtension = "png",
+                DefaultExtension = ImageSaveFormats.Extension(offered.Format),
                 ShowOverwritePrompt = true,
-                // Avalonia's Bitmap encoder writes PNG only, so PNG is the single offered type
-                // (the WPF build offered jpeg/bmp/etc via its own encoders).
-                FileTypeChoices = new[] { FilePickerFileTypes.ImagePng },
+                FileTypeChoices = types,
+                SuggestedFileType = offeredType,
             };
 
             if (Directory.Exists(directory))
                 options.SuggestedStartLocation = await provider.TryGetFolderFromPathAsync(directory);
 
-            var picked = await provider.SaveFilePickerAsync(options);
-            if (picked == null)
+            var result = await provider.SaveFilePickerWithResultAsync(options);
+            var file = result.File?.TryGetLocalPath();
+            if (String.IsNullOrEmpty(file))
                 return null; // canceled
 
-            var file = picked.TryGetLocalPath();
-            if (String.IsNullOrEmpty(file))
-                return null;
-
-            try
+            ImageSavePreset preset = null;
+            if (result.SelectedFileType is { } selected)
             {
-                // ShowOverwritePrompt is true so the user will have already been asked if they
-                // are happy to overwrite this file.
-                bitmap.Save(file, PngBitmapEncoderOptions.Default);
-            }
-            catch (Exception e)
-            {
-                await ShowNoticeAsync(parent, NiceDialogIcon.Error, e.Message);
-                SentryConfig.CaptureHandled(e, "dialog.file-browser");
-                return null;
+                var index = types.IndexOf(selected);
+                if (index < 0)
+                    index = types.FindIndex(t => t.Name == selected.Name);
+                if (index >= 0)
+                    preset = presets[index];
             }
 
-            return file;
+            preset ??= ImageSaveFormats.InferFromSavedPath(presets, file, offered);
+
+            var path = ImageSaveFormats.WithExtension(file, preset.Format);
+            if (!String.Equals(path, file, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
+                && !await ShowYesNoPromptAsync(parent, NiceDialogIcon.Warning,
+                    $"{Path.GetFileName(path)} already exists. Do you want to replace it?", "Confirm Save As"))
+                return null;
+
+            return new SaveImageChoice(path, preset);
+        }
+
+        private static int IndexOfPreset(IReadOnlyList<ImageSavePreset> presets, ImageSavePreset preset)
+        {
+            if (preset == null)
+                return -1;
+
+            for (int i = 0; i < presets.Count; i++)
+            {
+                if (ReferenceEquals(presets[i], preset))
+                    return i;
+            }
+
+            for (int i = 0; i < presets.Count; i++)
+            {
+                if (presets[i]?.Id == preset.Id)
+                    return i;
+            }
+
+            return -1;
         }
 
         /// <summary>The visible window <paramref name="parent"/> is in, or null: a window dialog without

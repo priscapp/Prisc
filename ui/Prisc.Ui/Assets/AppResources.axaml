@@ -10,6 +10,8 @@
                  tray and the "tipBridge" bars below, and nothing picks it up implicitly. -->
             <ResourceDictionary.MergedDictionaries>
                 <ResourceInclude Source="avares://Prisc.Ui/Controls/Tray/TrayTips.axaml" />
+                <!-- An editor's labeled accent action (the image editor's Save) and its flyout rows. -->
+                <ResourceInclude Source="avares://Prisc.Ui/Assets/ActionThemes.axaml" />
             </ResourceDictionary.MergedDictionaries>
             <!-- Prisc brand color — single source for the logo (and anything else brand-tinted). -->
             <Color x:Key="PriscAccentColor">#00AFF0</Color>
