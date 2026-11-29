@@ -27,12 +27,14 @@ using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Prisc.Config;
+using Prisc.Config.Presets;
 using Prisc.Drawing;
 using Prisc.Drawing.Graphics;
 using Prisc.Imaging;
 using Prisc.PlatformUtil;
 using Prisc.UI.Config;
 using Prisc.UI.Controls;
+using Prisc.UI.Controls.Presets;
 using Prisc.UI.Helpers;
 using Prisc.UI.VideoEditor;
 using Prisc.Util;
@@ -72,9 +74,6 @@ namespace Prisc.UI
         // its turn rather than racing it to the same file or clipboard
         private bool _saving;
         private bool _copying;
-
-        // the save menu's rows as RebuildSaveMenuRows made them, in display order
-        private readonly List<Button> _saveMenuRows = new();
 
         // the ActiveUpload currently forwarding its Progress into btnUpload's ring, or null. Tracked
         // separately from _session.ActiveUpload so we can detach its PropertyChanged on swap/close.
@@ -290,7 +289,7 @@ namespace Prisc.UI
             SyncRenameButton();
             renamePopup.FallbackFocus = drawingCanvas;
 
-            InitSavePopup();
+            InitSaveMenu();
             SyncSaveButton();
             SyncCopyTip();
         }
@@ -308,6 +307,9 @@ namespace Prisc.UI
                 SyncRenameButton(); // the title names the file
                 SyncSaveButton();
             }
+            else if (e.PropertyName is nameof(SessionInfo.SaveDestination) or nameof(SessionInfo.SavePresetId)
+                     or nameof(SessionInfo.SaveOptions))
+                SyncSaveButton(); // Save's tip names the file and the preset
         }
 
         private void rename_Click(object sender, RoutedEventArgs e) => renamePopup.Open(_session, btnRename);
@@ -695,6 +697,13 @@ namespace Prisc.UI
             // pressed-set repeat tracker (decision table #37)
             bool isRepeat = !_pressedKeys.Add(e.Key);
 
+            // The save menu owns the keyboard while it is open (PresetMenu's contract: first, ahead
+            // of every shortcut here). Its keys tunnel through this window before its own root sees
+            // them, and none may reach the canvas (the arrows would nudge the selection, Escape
+            // deselect it, Space pan).
+            if (saveMenu.HandleKey(e))
+                return;
+
             // An open mini color picker owns Escape and Enter, and neither may reach the canvas
             // underneath (Escape cancels the in-progress drawing operation). Checked ahead of the
             // TextBox bail-out so the keys still work from the hex field. The picker hooks its own
@@ -718,15 +727,6 @@ namespace Prisc.UI
             // likewise the rename flyout, before its posted focus has landed in its field
             if (renamePopup.IsOpen && renamePopup.HandleKey(e))
                 return;
-
-            // ...and the save menu, whose keys tunnel through this window before its own root sees
-            // them: the arrows move between its rows and Escape closes it, and no key reaches the
-            // canvas while it is open (the arrows would nudge the selection, Escape deselect it).
-            // Enter and Space go on to the focused row.
-            if (savePopup.IsOpen) {
-                SavePopupRoot_KeyDown(sender, e);
-                return;
-            }
 
             if (e.Source is TextBox)
                 return;
@@ -1014,8 +1014,8 @@ namespace Prisc.UI
                 ApplyChrome();
             if (e.PropertyName is null or nameof(SettingsEditor.EditorToolbarOverflow))
                 ApplyToolbarOverflow();
-            if (e.PropertyName is null or nameof(SettingsEditor.ImageSavePresets) or nameof(SettingsEditor.DefaultCopyPresetId)
-                or nameof(SettingsEditor.DefaultSavePresetId))
+            if (e.PropertyName is null or nameof(SettingsEditor.CustomImageSavePresets) or nameof(SettingsEditor.DefaultCopyPresetId)
+                or nameof(SettingsEditor.LastSavePresetId))
             {
                 SyncCopyTip();
                 SyncSaveButton();
@@ -1550,59 +1550,174 @@ namespace Prisc.UI
             return true;
         }
 
-        private void SaveCommandExecuted(object parameter) => _ = SaveAsync(forceDialog: false, preset: null);
+        private void SaveCommandExecuted(object parameter)
+        {
+            // the menu owns the keyboard while it is open (and a save already running finishes first)
+            if (saveMenu.IsOpen || _saving || _session == null)
+                return;
 
-        private void SaveAsCommandExecuted(object parameter) => _ = SaveAsync(forceDialog: true, preset: null);
+            // before any menu or dialog: there has to be something to save
+            if (!VerifyArtworkExists())
+                return;
 
-        /// <summary>
-        /// Save: with a destination (a file this session saved before, in a folder that still
-        /// exists) it overwrites it without asking, encoded with the preset it was saved with
-        /// (<see cref="ImageSaveFormats.ResolveForDestination"/>); otherwise, and always for Save
-        /// As (<paramref name="forceDialog"/>) or a preset row of the menu (<paramref name="preset"/>),
-        /// it asks where with the save dialog, whose file types are the presets. The encode and the
-        /// write run off the UI thread (a size-limited preset re-encodes a 4K canvas several
-        /// times), with Save's ring showing how far along it is.
-        /// </summary>
-        private async Task SaveAsync(bool forceDialog, ImageSavePreset preset)
+            if (ImageSaveMenu.HasUsableDestination(_session))
+                _ = SaveToDestinationAsync();
+            else
+                OpenSaveMenu(SaveMenuAnchor, verified: true);
+        }
+
+        private void SaveAsCommandExecuted(object parameter)
+        {
+            if (saveMenu.IsOpen || _saving || _session == null)
+                return;
+
+            OpenSaveMenu(SaveMenuAnchor);
+        }
+
+        /// <summary>What the save menu hangs off: the whole Save cell, so its right edge lines up
+        /// with Save's (or the chevron's, once split).</summary>
+        private Control SaveMenuAnchor => saveSplit;
+
+        /// <summary>Wires the save menu once: focus back on Save (or its chevron) when it closes,
+        /// and Save's label kept honest when the window comes back (the destination's folder may
+        /// have gone meanwhile).</summary>
+        private void InitSaveMenu()
+        {
+            saveMenu.FocusOnClose = () => _session == null ? null : btnSaveMenu.IsEffectivelyVisible ? btnSaveMenu : btnSave;
+            Activated += (_, _) => SyncSaveButton();
+        }
+
+        /// <summary>Opens Save's preset menu (the chevron, a right-click on Save, Ctrl+Shift+S, and
+        /// Save itself without a destination), or closes it when it is open. Nothing opens while a
+        /// save is running or on an empty canvas.</summary>
+        private void OpenSaveMenu(Control anchor, bool verified = false)
+        {
+            if (saveMenu.IsOpen) {
+                saveMenu.Close();
+                return;
+            }
+
+            if (_saving || _session == null)
+                return;
+
+            if (!verified && !VerifyArtworkExists())
+                return;
+
+            // built on every open: the presets can change in the settings window meanwhile
+            saveMenu.Open(anchor, CreateSaveMenuSource());
+        }
+
+        /// <summary>The save menu's rows and actions: a preset is Save As with that preset (the
+        /// save records it once the file has landed, so a cancelled dialog changes nothing), and
+        /// "More options…" is the save options dialog.</summary>
+        private IPresetMenuSource CreateSaveMenuSource()
+        {
+            var editor = _settings.Editor;
+            return new PresetMenuSource<ImageSavePreset>(new ImagePresetKind(editor), ImageSaveMenu.Caption,
+                () => _session == null ? null : ImageSaveMenu.CheckedKey(editor, _session),
+                preset => _ = SaveAsWithPresetAsync(preset),
+                () => _ = ShowSaveOptionsAsync(),
+                TrySaveSettings,
+                recordPick: false);
+        }
+
+        /// <summary>Runs one save flow (its dialog included) with <see cref="_saving"/> held, so a
+        /// second Save waits its turn rather than racing it to the same file.</summary>
+        private async Task RunSaveAsync(Func<Task> save)
         {
             if (_saving || _session == null)
                 return;
 
-            if (!VerifyArtworkExists())
+            _saving = true;
+            try {
+                await save();
+            } finally {
+                _saving = false;
+            }
+        }
+
+        /// <summary>Save with a destination: overwrites it without asking, with the preset it was
+        /// last saved with (<see cref="ImageSaveMenu.ResolveSave"/>).</summary>
+        private Task SaveToDestinationAsync() => RunSaveAsync(() =>
+            SaveCoreAsync(_session.SaveDestination, ImageSaveMenu.ResolveSave(_settings.Editor, _session), newLocation: false));
+
+        /// <summary>Save As with <paramref name="preset"/>: the save dialog, offering only the
+        /// preset's format, opens where the image was last saved (or opened from, or the last save
+        /// folder with the capture name pattern).</summary>
+        private Task SaveAsWithPresetAsync(ImageSavePreset preset) => RunSaveAsync(async () => {
+            var (directory, fileName) = SuggestSaveLocation();
+            var path = await NiceDialog.ShowSaveImageDialog(this, preset.Format, "Save Image", directory, fileName);
+            if (path == null || _session == null)
+                return; // canceled (or the window closed meanwhile)
+
+            await SaveCoreAsync(path, preset, ImageSaveFormats.IsNewLocation(path, _session.SaveDestination));
+        });
+
+        /// <summary>"More options…": the save options dialog, which can also keep its values as a
+        /// new custom preset. A run whose values equal a preset's counts as that preset; otherwise
+        /// they are the session's own (ad-hoc) options, which Save uses again.</summary>
+        private Task ShowSaveOptionsAsync() => RunSaveAsync(async () => {
+            var editor = _settings.Editor;
+            var initial = ImageSaveMenu.DialogPrefill(editor, _session);
+
+            var suggested = ImageSaveMenu.HasUsableDestination(_session) ? _session.SaveDestination : null;
+            if (suggested == null) {
+                var (directory, fileName) = SuggestSaveLocation();
+                suggested = Path.Combine(directory, fileName + "." + ImageSaveFormats.Extension(initial.Format));
+            }
+
+            var request = await ImageSaveOptionsDialog.ShowAsync(this, editor, SaveDialogInfo(), initial, suggested, _session.SaveDestination);
+            if (request == null || _session == null)
+                return;
+
+            // what the dialog opens on next time, whatever becomes of this save
+            editor.LastCustomSaveOptions = request.Preset;
+
+            string savedKey = null;
+            if (request.SaveAsPresetName != null) {
+                var kind = new ImagePresetKind(editor);
+                kind.SetCustom(CustomPresets.Upsert(kind, request.Preset, request.SaveAsPresetName, out var saved));
+                savedKey = kind.IdOf(saved);
+            }
+
+            TrySaveSettings();
+
+            var preset = ImageSaveMenu.PresetForDialogRun(editor, request.Preset, savedKey);
+            await SaveCoreAsync(request.Path, preset, ImageSaveFormats.IsNewLocation(request.Path, _session.SaveDestination));
+        });
+
+        /// <summary>The image's size as a save renders it: the content bounds snapped out to whole
+        /// pixels, as <see cref="GraphicCollection.DrawGraphicsToBitmap"/> does.</summary>
+        private ImageSaveDialogInfo SaveDialogInfo()
+        {
+            var bounds = drawingCanvas.GraphicsList.ContentBounds;
+            if (bounds.Width < 1 || bounds.Height < 1)
+                return default;
+
+            var left = Math.Floor(bounds.X);
+            var top = Math.Floor(bounds.Y);
+            return new ImageSaveDialogInfo((int) (Math.Ceiling(bounds.Right) - left), (int) (Math.Ceiling(bounds.Bottom) - top));
+        }
+
+        /// <summary>
+        /// Encodes the canvas with <paramref name="chosen"/> and writes it to <paramref name="path"/>
+        /// (the encode and the write run off the UI thread — a size-limited preset re-encodes a 4K
+        /// canvas several times — with Save's ring showing how far along it is). Once the file has
+        /// landed it becomes the session's destination, saved with <paramref name="chosen"/> from
+        /// now on. <paramref name="newLocation"/> (a file other than the destination) also
+        /// remembers the folder and shows the file, which a silent overwrite never does.
+        /// </summary>
+        private async Task SaveCoreAsync(string path, ImageSavePreset chosen, bool newLocation)
+        {
+            if (_session == null)
                 return;
 
             var bitmap = drawingCanvas.DrawGraphicsToBitmap();
             if (bitmap == null)
                 return;
 
-            _saving = true;
             try {
                 UpdatePreview(bitmap);
-
-                var editor = _settings.Editor;
-                var presets = editor.ImageSavePresets;
-                var destination = _session.SaveDestination;
-
-                string path;
-                ImageSavePreset chosen;
-                bool viaDialog;
-                if (!forceDialog && preset == null && !String.IsNullOrEmpty(destination) && Directory.Exists(Path.GetDirectoryName(destination))) {
-                    path = destination;
-                    chosen = ImageSaveFormats.ResolveForDestination(presets, _session.SavePresetId, destination, editor.ResolveSavePreset());
-                    viaDialog = false;
-                } else {
-                    var (directory, fileName, nameSource) = SuggestSaveLocation();
-                    var offered = preset ?? ImageSaveFormats.ResolveForDialog(presets, nameSource,
-                        ImageSaveFormats.Find(presets, _session.SavePresetId), editor.ResolveSavePreset());
-
-                    var choice = await NiceDialog.ShowSaveImagePresetDialog(this, presets, offered, directory, fileName);
-                    if (choice == null || _session == null)
-                        return; // canceled (or the window closed meanwhile)
-
-                    path = choice.Path;
-                    chosen = choice.Preset;
-                    viaDialog = true;
-                }
 
                 var pixels = CapturePixels(bitmap);
                 btnSave.Progress = 0;
@@ -1624,45 +1739,46 @@ namespace Prisc.UI
                     return;
                 }
 
-                if (_session != null) {
-                    _session.SavePresetId = chosen.Id;
-                    // after the write: the stamp is what "Edit with Prisc" later compares the file with
-                    _session.RecordSave(path);
-                }
+                ImageSaveMenu.RecordSaved(_settings.Editor, _session, chosen);
+                // after the write: the stamp is what "Edit with Prisc" later compares the file with
+                _session?.RecordSave(path);
 
-                if (viaDialog) {
+                if (newLocation) {
                     _settings.General.LastSavePath = Path.GetDirectoryName(path);
-                    TrySaveSettings(); // settings no longer auto-save on PropertyChanged
                     // a silent overwrite is the same file again; only a new location is worth showing
                     if (_settings.Capture.OpenSavedInExplorer)
                         ShellHelper.RevealFileInFolder(path);
                 }
 
+                TrySaveSettings(); // settings no longer auto-save on PropertyChanged
+
                 if (result.FitsSizeLimit)
-                    Toast.Show(this, viaDialog ? "Image Saved" : $"Saved {Path.GetFileName(path)}");
+                    Toast.Show(this, newLocation ? "Image Saved" : $"Saved {Path.GetFileName(path)}");
                 else
-                    Toast.Show(this, $"Saved, but at {FormatKB(result.Data.Length)} it is over the {FormatKB(chosen.MaxFileSizeKB * 1024L)} limit of {chosen.Name}",
+                    Toast.Show(this, $"Saved, but at {FormatKB(result.Data.Length)} it is over the {FormatKB(chosen.MaxFileSizeKB * 1024L)} limit of {ImageSaveMenu.NameOf(chosen)}",
                         NotificationType.Warning);
             } finally {
-                _saving = false;
                 btnSave.ShowProgress = false;
                 bitmap.Dispose();
             }
         }
 
-        /// <summary>Where the save dialog opens and what it suggests: next to the file this session
-        /// saves to, else the file it was opened from (both keep their name), else the last save
-        /// folder with the capture file name pattern. <c>NameSource</c> is the file whose format the
-        /// dialog's preset should match, when there is one.</summary>
-        private (string Directory, string FileName, string NameSource) SuggestSaveLocation()
+        /// <summary>Where the save dialogs open and what they suggest (no extension): next to the
+        /// file this session saves to, else the file it was opened from (both keep their name),
+        /// else the last save folder with the capture file name pattern. A remembered file whose
+        /// folder has gone keeps its name in the last save folder.</summary>
+        private (string Directory, string FileName) SuggestSaveLocation()
         {
-            var source = !String.IsNullOrEmpty(_session?.SaveDestination) ? _session.SaveDestination : _session?.InitialFilePath;
-            if (!String.IsNullOrEmpty(source))
-                return (Path.GetDirectoryName(source), Path.GetFileNameWithoutExtension(source), source);
-
             var directory = _settings.General.LastSavePath;
             if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 directory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+            var source = !String.IsNullOrEmpty(_session?.SaveDestination) ? _session.SaveDestination : _session?.InitialFilePath;
+            if (!String.IsNullOrEmpty(source)) {
+                var sourceDirectory = Path.GetDirectoryName(source);
+                return (!String.IsNullOrEmpty(sourceDirectory) && Directory.Exists(sourceDirectory) ? sourceDirectory : directory,
+                    Path.GetFileNameWithoutExtension(source));
+            }
 
             var pattern = Path.GetFileNameWithoutExtension(_settings.Capture.FilenamePattern ?? SettingsCapture.DefaultFilenamePattern);
             string fileName;
@@ -1672,7 +1788,7 @@ namespace Prisc.UI
                 fileName = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
             }
 
-            return (directory, fileName, null);
+            return (directory, fileName);
         }
 
         /// <summary>Replaces <paramref name="path"/> with <paramref name="data"/> through a temp file
@@ -1726,18 +1842,23 @@ namespace Prisc.UI
             public SkiaSharp.SKBitmap ToSkBitmap() => ImageSaveEncoder.FromPixels(Pixels, Width, Height, Stride, Rgba, Premultiplied);
         }
 
-        /// <summary>Save's chevron appears once the image has a file to save to: from then on the
-        /// main half saves there silently, and the menu is where Save As lives.</summary>
+        /// <summary>Save's label, chevron and tip, from the one predicate
+        /// (<see cref="ImageSaveMenu.HasUsableDestination"/>): "Save As" opening the preset menu
+        /// until the image has a file to save to, then a split "Save" that overwrites it silently,
+        /// the chevron opening the menu for Save As.</summary>
         private void SyncSaveButton()
         {
-            var hasDestination = !String.IsNullOrEmpty(_session?.SaveDestination);
-            btnSaveMenu.IsVisible = hasDestination;
-            btnSave.Classes.Set("split", hasDestination);
+            if (_session == null)
+                return;
 
-            var gesture = CommandSave.GestureText;
-            ToolTip.SetTip(btnSave, hasDestination
-                ? $"Save to {Path.GetFileName(_session.SaveDestination)} ({gesture})\nRight-click for Save as and the save presets."
-                : $"Save as a file ({gesture})\nRight-click to save with a particular preset.");
+            var usable = ImageSaveMenu.HasUsableDestination(_session);
+            btnSaveMenu.IsVisible = usable;
+            btnSave.Classes.Set("split", usable);
+
+            var label = usable ? "Save" : "Save As";
+            btnSave.Content = label;
+            Avalonia.Automation.AutomationProperties.SetName(btnSave, label);
+            ToolTip.SetTip(btnSave, ImageSaveMenu.SaveTip(_settings.Editor, _session, CommandSave.GestureText, CommandSaveAs.GestureText));
         }
 
         private void SyncCopyTip()
@@ -1748,7 +1869,7 @@ namespace Prisc.UI
                 : $"Copy as {preset.DisplayName} ({CommandCopy.GestureText})");
         }
 
-        private void saveMenu_Click(object sender, RoutedEventArgs e) => OpenSaveMenu(btnSaveMenu);
+        private void saveMenu_Click(object sender, RoutedEventArgs e) => OpenSaveMenu(SaveMenuAnchor);
 
         private void btnSave_RightMouseDown(object sender, PointerPressedEventArgs e)
         {
@@ -1756,154 +1877,7 @@ namespace Prisc.UI
                 return;
 
             e.Handled = true;
-            OpenSaveMenu(btnSaveMenu.IsVisible ? btnSaveMenu : btnSave);
-        }
-
-        /// <summary>Wires the save menu once: keyboard focus on open, Up/Down between rows, Escape
-        /// to close, and focus back on Save afterwards — the video editor's Render flyout
-        /// behaviour, which is the app's convention for a button flyout.</summary>
-        private void InitSavePopup()
-        {
-            // covers every close path, light dismiss included
-            savePopup.Closed += (_, _) => {
-                var back = btnSaveMenu.IsEffectivelyVisible ? (Control) btnSaveMenu : btnSave;
-                if (_session != null && back.IsEffectivelyVisible)
-                    back.Focus(NavigationMethod.Tab);
-            };
-
-            // The popup lives in its own PopupRoot with its own focus scope, so this window's key
-            // handlers never see keys pressed in it. Hook the root itself (it only exists while the
-            // popup is open, hence on attach) so the arrows and Escape work whichever row has focus.
-            TopLevel keyRoot = null;
-            savePopupRoot.AttachedToVisualTree += (_, _) => {
-                keyRoot = TopLevel.GetTopLevel(savePopupRoot);
-                keyRoot?.AddHandler(KeyDownEvent, SavePopupRoot_KeyDown, RoutingStrategies.Tunnel);
-            };
-            savePopupRoot.DetachedFromVisualTree += (_, _) => {
-                keyRoot?.RemoveHandler(KeyDownEvent, SavePopupRoot_KeyDown);
-                keyRoot = null;
-            };
-        }
-
-        private void SavePopupRoot_KeyDown(object sender, KeyEventArgs e)
-        {
-            switch (e.Key) {
-            case Key.Escape:
-                e.Handled = true;
-                savePopup.IsOpen = false;
-                break;
-
-            case Key.Down:
-            case Key.Up:
-                e.Handled = true;
-                MoveSaveRowFocus(e.Key == Key.Down ? 1 : -1);
-                break;
-            }
-        }
-
-        private void OpenSaveMenu(Control anchor)
-        {
-            if (savePopup.IsOpen) {
-                savePopup.IsOpen = false;
-                return;
-            }
-
-            // the settings window may have changed the presets since the last open
-            RebuildSaveMenuRows();
-            savePopup.PlacementTarget = anchor;
-            savePopup.IsOpen = true;
-
-            var first = _saveMenuRows.FirstOrDefault();
-            Dispatcher.UIThread.Post(() => {
-                if (savePopup.IsOpen && first is { IsLoaded: true })
-                    first.Focus(NavigationMethod.Tab);
-            }, DispatcherPriority.Background);
-        }
-
-        /// <summary>Moves the keyboard one row down (+1) or up (-1), wrapping.</summary>
-        private void MoveSaveRowFocus(int delta)
-        {
-            if (_saveMenuRows.Count == 0)
-                return;
-
-            var current = _saveMenuRows.FindIndex(r => r.IsFocused);
-            if (current < 0)
-                current = delta > 0 ? -1 : 0;
-
-            var next = ((current + delta) % _saveMenuRows.Count + _saveMenuRows.Count) % _saveMenuRows.Count;
-            _saveMenuRows[next].Focus(NavigationMethod.Tab);
-        }
-
-        /// <summary>"Save as…" (with its shortcut), a rule, then "Save as ‹preset›…" per preset with
-        /// the preset's format and description under it, and a check on the one Save uses now.</summary>
-        private void RebuildSaveMenuRows()
-        {
-            saveMenuRows.Children.Clear();
-            _saveMenuRows.Clear();
-
-            var rowTheme = (ControlTheme) this.FindResource("ActionFlyoutRowTheme");
-            var presets = _settings.Editor.ImageSavePresets.Where(p => p != null).ToList();
-
-            var destination = _session?.SaveDestination;
-            var current = String.IsNullOrEmpty(destination)
-                ? null
-                : ImageSaveFormats.ResolveForDestination(presets, _session.SavePresetId, destination, null);
-
-            Button Row(string title, string caption, bool check, Action picked)
-            {
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                var text = new StackPanel { Spacing = 2 };
-                text.Children.Add(new TextBlock { FontWeight = FontWeight.SemiBold, Text = title, TextTrimming = TextTrimming.CharacterEllipsis });
-                if (!String.IsNullOrEmpty(caption)) {
-                    text.Children.Add(new TextBlock {
-                        FontSize = 11,
-                        Text = caption,
-                        TextWrapping = TextWrapping.Wrap,
-                        [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText2"),
-                    });
-                }
-
-                grid.Children.Add(text);
-
-                if (check) {
-                    var mark = new Avalonia.Controls.Shapes.Path {
-                        Width = 11,
-                        Height = 11,
-                        Margin = new Thickness(8, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Data = FindIconGeometry("IconCheckmark"),
-                        Stretch = Stretch.Uniform,
-                        [!Avalonia.Controls.Shapes.Shape.FillProperty] = new DynamicResourceExtension("SemiColorPrimary"),
-                    };
-                    Grid.SetColumn(mark, 1);
-                    grid.Children.Add(mark);
-                }
-
-                var row = new Button { Theme = rowTheme, Content = grid };
-                row.Click += (_, _) => {
-                    savePopup.IsOpen = false;
-                    picked();
-                };
-                saveMenuRows.Children.Add(row);
-                _saveMenuRows.Add(row);
-                return row;
-            }
-
-            Row("Save as…", CommandSaveAs.GestureText, false, () => _ = SaveAsync(forceDialog: true, preset: null));
-
-            saveMenuRows.Children.Add(new Border {
-                Height = 1,
-                Margin = new Thickness(6, 5),
-                [!Border.BackgroundProperty] = new DynamicResourceExtension("SemiColorBorder"),
-            });
-
-            foreach (var p in presets) {
-                var preset = p;
-                var caption = ImageSaveFormats.Label(preset.Format) + (String.IsNullOrWhiteSpace(preset.Description) ? "" : " · " + preset.Description);
-                var name = String.IsNullOrWhiteSpace(preset.Name) ? "Untitled" : preset.Name;
-                Row($"Save as {name}…", caption, current != null && current.Id == preset.Id,
-                    () => _ = SaveAsync(forceDialog: true, preset: preset));
-            }
+            OpenSaveMenu(SaveMenuAnchor);
         }
 
         private async void CopyCommandExecuted(object parameter)

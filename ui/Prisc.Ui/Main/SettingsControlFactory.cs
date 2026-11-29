@@ -18,10 +18,13 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Prisc.Config;
+using Prisc.Config.Presets;
 using Prisc.UI.Controls;
+using Prisc.UI.Controls.Presets;
 using Prisc.UI.Converters;
 using Prisc.UI.DrawOnScreen;
 using Prisc.UI.Helpers;
+using Prisc.UI.Services;
 
 namespace Prisc.UI.Config
 {
@@ -35,11 +38,16 @@ namespace Prisc.UI.Config
     {
         private readonly object _obj;
         private readonly Func<Window> _wndFn;
+        private readonly Action _changed;
 
-        public SettingsControlFactory(Func<Window> wndFn, object obj)
+        /// <param name="changed">Saves the settings file, for the hand-built rows that edit a
+        /// settings object the page does not auto-save (the render presets, which live in
+        /// <see cref="SettingsVideoEditor"/>, on the editor page). Null where nothing needs it.</param>
+        public SettingsControlFactory(Func<Window> wndFn, object obj, Action changed = null)
         {
             _obj = obj;
             _wndFn = wndFn;
+            _changed = changed;
         }
 
         private IEnumerable<PropertyDescriptor> GetObjectProperties(object obj)
@@ -60,7 +68,10 @@ namespace Prisc.UI.Config
                 if (!OperatingSystem.IsMacOS() && GetFirstAttributeOrDefault<HiddenOnWindowsAttribute>(pd) != null)
                     continue;
 
-                if (pd.IsReadOnly && GetFirstAttributeOrDefault<FlattenSettingsObjectAttribute>(pd) == null)
+                // read-only rows hold nothing to edit, except a flattened settings object and a
+                // placeholder, which only says where a hand-built control goes
+                if (pd.IsReadOnly && GetFirstAttributeOrDefault<FlattenSettingsObjectAttribute>(pd) == null
+                    && pd.PropertyType != typeof(SettingsPlaceholder))
                     continue;
 
                 yield return pd;
@@ -109,7 +120,7 @@ namespace Prisc.UI.Config
             {
                 if (GetFirstAttributeOrDefault<FlattenSettingsObjectAttribute>(pd) != null)
                 {
-                    var child = new SettingsControlFactory(_wndFn, pd.GetValue(_obj));
+                    var child = new SettingsControlFactory(_wndFn, pd.GetValue(_obj), _changed);
                     foreach (var row in child.EnumerateRows())
                         yield return row;
                 }
@@ -271,17 +282,29 @@ namespace Prisc.UI.Config
                 joinReset = row => reset?.AddCustom(() => !tools.HasChanges, tools.ResetAll, row,
                     signal: tools, signalProperty: ToolDefaultsList.HasChangesProperty);
             }
-            // the save presets are an accordion list too, reset as a whole by the Saving header
-            else if (_obj is SettingsEditor presetSettings && pd.Name == nameof(SettingsEditor.ImageSavePresets))
+            // the save presets are an accordion list too (built-ins read-only, the user's own
+            // editable), reset as a whole by the Saving header
+            else if (_obj is SettingsEditor presetSettings && pd.Name == nameof(SettingsEditor.CustomImageSavePresets))
             {
-                var presets = new ImageSavePresetsList(presetSettings);
+                var presets = CreateImagePresetsList(presetSettings);
                 block = presets;
                 joinReset = row => reset?.AddCustom(() => presets.IsDefault, presets.ResetAll, row,
-                    signal: presets, signalProperty: ImageSavePresetsList.IsDefaultProperty);
+                    signal: presets, signalProperty: CustomPresetsList.IsDefaultProperty);
             }
-            // the two default presets are picked by name from that list, following it live
-            else if (_obj is SettingsEditor pickSettings
-                     && pd.Name is nameof(SettingsEditor.DefaultSavePresetId) or nameof(SettingsEditor.DefaultCopyPresetId))
+            // ...and so are the video editor's render presets, the same control over the other
+            // editor's presets; the placeholder row only says where it goes
+            else if (_obj is SettingsEditor && pd.Name == nameof(SettingsEditor.RenderPresets))
+            {
+                if (SettingsRoot.Current?.VideoEditor is not { } videoSettings)
+                    return;
+
+                var presets = CreateRenderPresetsList(videoSettings);
+                block = presets;
+                joinReset = row => reset?.AddCustom(() => presets.IsDefault, presets.ResetAll, row,
+                    signal: presets, signalProperty: CustomPresetsList.IsDefaultProperty);
+            }
+            // the Copy preset is picked by name from the built-ins and that list, following it live
+            else if (_obj is SettingsEditor pickSettings && pd.Name == nameof(SettingsEditor.DefaultCopyPresetId))
             {
                 editor = ImageSavePresetComboBinding(pickSettings, pd);
                 joinReset = row => reset?.AddProperty(_obj, pd, row);
@@ -399,6 +422,41 @@ namespace Prisc.UI.Config
                 ApplyDisabledWhen(block);
                 ApplyVisibleWhen(block);
             }
+        }
+
+        /// <summary>The image editor's save presets: the four built-ins, then the user's own.</summary>
+        private CustomPresetsList CreateImagePresetsList(SettingsEditor editor)
+        {
+            var list = new CustomPresetsList<ImageSavePreset>(new ImagePresetKind(editor), ImagePresetFields.Instance, _changed,
+                builtInTip: p => p.Description);
+            ForwardPropertyChange(list, editor, nameof(SettingsEditor.CustomImageSavePresets), list.OnCustomChanged);
+            return list;
+        }
+
+        /// <summary>The video editor's render presets: Share, Best quality and Small file, then the
+        /// user's own. Each row's line is the Render menu's caption (a built-in's tagline, a custom
+        /// preset's summary).</summary>
+        private CustomPresetsList CreateRenderPresetsList(SettingsVideoEditor settings)
+        {
+            var list = new CustomPresetsList<RenderUserPreset>(new RenderPresetKind(settings), RenderPresetFields.Instance, _changed,
+                builtInSummary: p => RenderPresets.TryParseKey(p.Id, out var builtIn) ? RenderPresets.TaglineOf(builtIn) : RenderPresets.Summarize(p));
+            ForwardPropertyChange(list, settings, nameof(SettingsVideoEditor.RenderUserPresets), list.OnCustomChanged);
+            return list;
+        }
+
+        /// <summary>Calls <paramref name="changed"/> when <paramref name="source"/> raises
+        /// <paramref name="propertyName"/> (or a change of everything), while
+        /// <paramref name="control"/> is on screen: the settings objects outlive the page.</summary>
+        private static void ForwardPropertyChange(Control control, INotifyPropertyChanged source, string propertyName, Action changed)
+        {
+            void OnChanged(object sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName is null || e.PropertyName == propertyName)
+                    changed();
+            }
+
+            control.AttachedToVisualTree += (_, _) => source.PropertyChanged += OnChanged;
+            control.DetachedFromVisualTree += (_, _) => source.PropertyChanged -= OnChanged;
         }
 
         private Control GetRowForProperty(PropertyDescriptor pd)
@@ -797,10 +855,10 @@ namespace Prisc.UI.Config
             return control;
         }
 
-        /// <summary>A dropdown of the image editor's save presets, by name, for a preset-id property
-        /// (<see cref="SettingsEditor.DefaultSavePresetId"/> / <see cref="SettingsEditor.DefaultCopyPresetId"/>).
-        /// It follows the preset list live (the list editor above replaces it on every edit). An id
-        /// whose preset was deleted shows the first preset, which is what the editor falls back to,
+        /// <summary>A dropdown of the image editor's save presets (built-in and custom), by name,
+        /// for a preset-id property (<see cref="SettingsEditor.DefaultCopyPresetId"/>). It follows
+        /// the custom list live (the list editor above replaces it on every edit). An id whose
+        /// preset was deleted shows Maximum quality, which is what the editor falls back to,
         /// without writing anything until the user picks.</summary>
         private static Control ImageSavePresetComboBinding(SettingsEditor editor, PropertyDescriptor pd)
         {
@@ -813,7 +871,7 @@ namespace Prisc.UI.Config
                 reloading = true;
                 try
                 {
-                    var items = editor.ImageSavePresets.Where(p => p != null).ToList();
+                    var items = editor.AllImageSavePresets().ToList();
                     combo.ItemsSource = items;
                     combo.SelectedItem = ImageSaveFormats.Find(items, (Guid)pd.GetValue(editor)) ?? items.FirstOrDefault();
                 }
@@ -825,7 +883,7 @@ namespace Prisc.UI.Config
 
             void OnChanged(object sender, PropertyChangedEventArgs e)
             {
-                if (e.PropertyName is null or nameof(SettingsEditor.ImageSavePresets) || e.PropertyName == pd.Name)
+                if (e.PropertyName is null or nameof(SettingsEditor.CustomImageSavePresets) || e.PropertyName == pd.Name)
                     Avalonia.Threading.Dispatcher.UIThread.Post(Reload);
             }
 

@@ -5,6 +5,7 @@
     xmlns:controls="clr-namespace:Prisc.UI.Controls"
     xmlns:insp="clr-namespace:Prisc.UI.VideoEditor.Inspector"
     xmlns:local="clr-namespace:Prisc.UI"
+    xmlns:presets="clr-namespace:Prisc.UI.Controls.Presets"
     xmlns:tl="clr-namespace:Prisc.UI.VideoEditor.Timeline"
     xmlns:ve="clr-namespace:Prisc.UI.VideoEditor"
     DragDrop.AllowDrop="True"
@@ -1026,133 +1027,13 @@
         <!--  The shared rename flyout (Controls/RenameSessionPopup), opened from btnRename.  -->
         <controls:RenameSessionPopup x:Name="renamePopup" />
 
-        <!--  The Render button's presets. Same chrome as the image editor's two popups (commit
-              a4b42d07): the 10px margin is room for the shadow and the offsets cancel it, so the
-              visible edge lines up with the button's right edge and sits 2px under it. Colours are
-              theme tokens rather than the editor chrome's fixed darks — this is a menu hanging off
-              the window, and it should read like the render dialog it opens.
-              Keyboard: the popup takes focus on open with the last-used row focused, Up/Down move,
-              Enter activates and Escape closes (see InitRenderPopup).  -->
-        <Popup
-            x:Name="renderPopup"
-            HorizontalOffset="10"
-            IsLightDismissEnabled="True"
-            Placement="BottomEdgeAlignedRight"
-            VerticalOffset="-8">
-            <Border
-                x:Name="renderPopupRoot"
-                Width="248"
-                Margin="10"
-                Padding="6"
-                Background="{DynamicResource ApplicationBackgroundBrush}"
-                BorderBrush="{DynamicResource SemiColorBorder}"
-                BorderThickness="1"
-                BoxShadow="0 2 8 0 #80000000"
-                CornerRadius="8">
-                <StackPanel x:Name="renderPresetRows">
-                    <Button x:Name="btnPresetShare" Theme="{StaticResource ActionFlyoutRowTheme}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <StackPanel Spacing="2">
-                                <TextBlock FontWeight="SemiBold" Text="Share" />
-                                <TextBlock
-                                    x:Name="captionPresetShare"
-                                    FontSize="11"
-                                    Foreground="{DynamicResource SemiColorText2}"
-                                    Text="Plays everywhere, sensible size · max 1080p"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Path
-                                x:Name="checkPresetShare"
-                                Grid.Column="1"
-                                Width="11"
-                                Height="11"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center"
-                                Data="{StaticResource IconCheckmark}"
-                                Fill="{DynamicResource SemiColorPrimary}"
-                                IsVisible="False"
-                                Stretch="Uniform" />
-                        </Grid>
-                    </Button>
-
-                    <Button x:Name="btnPresetBest" Theme="{StaticResource ActionFlyoutRowTheme}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <StackPanel Spacing="2">
-                                <TextBlock FontWeight="SemiBold" Text="Best quality" />
-                                <TextBlock
-                                    x:Name="captionPresetBest"
-                                    FontSize="11"
-                                    Foreground="{DynamicResource SemiColorText2}"
-                                    Text="For YouTube or keeping a master"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Path
-                                x:Name="checkPresetBest"
-                                Grid.Column="1"
-                                Width="11"
-                                Height="11"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center"
-                                Data="{StaticResource IconCheckmark}"
-                                Fill="{DynamicResource SemiColorPrimary}"
-                                IsVisible="False"
-                                Stretch="Uniform" />
-                        </Grid>
-                    </Button>
-
-                    <Button x:Name="btnPresetSmall" Theme="{StaticResource ActionFlyoutRowTheme}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <StackPanel Spacing="2">
-                                <TextBlock FontWeight="SemiBold" Text="Small file" />
-                                <TextBlock
-                                    x:Name="captionPresetSmall"
-                                    FontSize="11"
-                                    Foreground="{DynamicResource SemiColorText2}"
-                                    Text="Fits chat upload limits · max 720p"
-                                    TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Path
-                                x:Name="checkPresetSmall"
-                                Grid.Column="1"
-                                Width="11"
-                                Height="11"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center"
-                                Data="{StaticResource IconCheckmark}"
-                                Fill="{DynamicResource SemiColorPrimary}"
-                                IsVisible="False"
-                                Stretch="Uniform" />
-                        </Grid>
-                    </Button>
-
-                    <!--  the user's own presets (saved from the render dialog), built in code by
-                          RebuildUserPresetRows: a separator, then one row each with an X  -->
-                    <StackPanel x:Name="userPresetRows" />
-
-                    <Border
-                        Height="1"
-                        Margin="6,5"
-                        Background="{DynamicResource SemiColorBorder}" />
-
-                    <Button x:Name="btnRenderMore" Theme="{StaticResource ActionFlyoutRowTheme}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="More options…" />
-                            <Path
-                                x:Name="checkRenderMore"
-                                Grid.Column="1"
-                                Width="11"
-                                Height="11"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center"
-                                Data="{StaticResource IconCheckmark}"
-                                Fill="{DynamicResource SemiColorPrimary}"
-                                IsVisible="False"
-                                Stretch="Uniform" />
-                        </Grid>
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Popup>
+        <!--  The Render button's presets: the shared preset menu (Controls/Presets/PresetMenu),
+              the image editor's Save menu. Built-ins (Share, Best quality, Small file), the
+              user's own with an X each, then "More options…" (the render dialog). Keyboard: it
+              opens on the last-used row, Up/Down move, Enter picks and Escape closes; while it is
+              open OnTunnelKeyDown hands it every key first.
+        -->
+        <presets:PresetMenu x:Name="renderMenu" MenuWidth="260" />
 
     </Grid>
 </local:SystemThemedWindow>

@@ -355,6 +355,18 @@ namespace Prisc
             set => Set(value);
         }
 
+        /// <summary>Persisted. The options-dialog values the last save to
+        /// <see cref="SaveDestination"/> used when they matched no preset (then
+        /// <see cref="SavePresetId"/> is <see cref="Guid.Empty"/>), which Save encodes with again
+        /// (<see cref="Prisc.Config.ImageSaveFormats.ResolveForDestination"/>). This session's own,
+        /// never another's; null after any save with a preset. A session saved by 17f73f7d can
+        /// have an empty <see cref="SavePresetId"/> without these, and falls back by format.</summary>
+        public ImageSavePreset SaveOptions
+        {
+            get => Get<ImageSavePreset>();
+            set => Set(value);
+        }
+
         /// <summary>Records that this session just saved (or rendered) to <paramref name="path"/>:
         /// it becomes <see cref="SaveDestination"/>, stamped with the file as it is on disk now, so a
         /// later "Edit with Prisc" on it reopens this session while nothing else has changed it.

@@ -69,6 +69,10 @@ namespace Prisc.Config
         public bool DeleteSession { get; set; }
 
         public DateTime CreatedUtc { get; set; }
+
+        /// <summary>A copy to edit: the list setting is replaced wholesale, never changed in place,
+        /// so an edit clones the preset first. Every member is a value, so a shallow copy is whole.</summary>
+        public RenderUserPreset Clone() => (RenderUserPreset)MemberwiseClone();
     }
 
     /// <summary>

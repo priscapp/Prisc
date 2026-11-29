@@ -60,8 +60,6 @@ namespace Prisc.UI.Config
         public ToolDefaultsList(SettingsEditor editor)
         {
             _editor = editor;
-            HorizontalAlignment = HorizontalAlignment.Left;
-            MaxWidth = 720;
             AddFieldStyles();
 
             var card = new Border
