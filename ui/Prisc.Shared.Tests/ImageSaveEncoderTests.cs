@@ -189,7 +189,7 @@ namespace Prisc.Shared.Tests
         public void Balanced_IsClearlySmallerThanPng_OnAScreenshot()
         {
             using var source = Screenshot(1920, 1080);
-            var presets = ImageSavePreset.CreateDefaults();
+            var presets = ImageSavePreset.CreateBuiltIns();
 
             var png = ImageSaveEncoder.Encode(source, presets[0]).Data.Length;
             var lossless = ImageSaveEncoder.Encode(source, presets[1]).Data.Length;
@@ -265,7 +265,7 @@ namespace Prisc.Shared.Tests
         public void SpaceSaver_On_A4KScreenshot_FitsUnderOneMegabyte()
         {
             using var source = Screenshot(3840, 2160);
-            var spaceSaver = ImageSavePreset.CreateDefaults()[3];
+            var spaceSaver = ImageSavePreset.CreateBuiltIns()[3];
 
             var sw = Stopwatch.StartNew();
             var result = ImageSaveEncoder.Encode(source, spaceSaver);

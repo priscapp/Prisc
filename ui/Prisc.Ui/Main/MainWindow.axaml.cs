@@ -306,7 +306,9 @@ namespace Prisc.UI
 
         private Control CreateFactoryPage(Func<Window> getWindow, object category)
         {
-            var panel = new SettingsControlFactory(getWindow, category).GetSettingsPanel();
+            // QueueSave too, for the rows that edit another settings object than the page's own
+            // (the editor page's render presets)
+            var panel = new SettingsControlFactory(getWindow, category, QueueSave).GetSettingsPanel();
             AttachAutoSave(category);
             return panel;
         }

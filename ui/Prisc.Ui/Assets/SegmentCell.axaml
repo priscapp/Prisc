@@ -1,0 +1,51 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--  One cell of a segmented bar, shared by the options dialogs (render, image save) and the
+          preset fields in settings: the radios sit shoulder to shoulder inside a rounded, clipped
+          border (Border.segments, OptionsDialogStyles), so the cells themselves are square and
+          only the group is rounded. The checked cell takes the accent fill (the same token the
+          primary action wears); a cell that cannot apply is disabled rather than hidden, so the
+          row still reads as "these are the choices". Merged in AppResources so
+          {StaticResource SegmentCell} resolves at load everywhere.  -->
+    <ControlTheme x:Key="SegmentCell" TargetType="RadioButton">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="MinWidth" Value="64" />
+        <Setter Property="Padding" Value="14,5" />
+        <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border
+                    Name="_box"
+                    Padding="{TemplateBinding Padding}"
+                    Background="Transparent">
+                    <ContentPresenter
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Content="{TemplateBinding Content}"
+                        Foreground="{TemplateBinding Foreground}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+
+        <Style Selector="^:pointerover /template/ Border#_box">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill0}" />
+        </Style>
+        <Style Selector="^:checked /template/ Border#_box">
+            <Setter Property="Background" Value="{DynamicResource SemiColorPrimary}" />
+        </Style>
+        <Style Selector="^:checked">
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorWhite}" />
+        </Style>
+        <!--  keyboard focus has to be visible: the cells have no border of their own  -->
+        <Style Selector="^:focus-visible /template/ Border#_box">
+            <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+        </Style>
+        <Style Selector="^:checked:focus-visible /template/ Border#_box">
+            <Setter Property="Background" Value="{DynamicResource SemiColorPrimaryActive}" />
+        </Style>
+        <Style Selector="^:disabled">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+    </ControlTheme>
+</ResourceDictionary>

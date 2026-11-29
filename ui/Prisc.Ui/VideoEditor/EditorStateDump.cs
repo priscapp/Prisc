@@ -8,6 +8,7 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Prisc.UI.Controls.Presets;
 using Prisc.UI.VideoEditor.Timeline;
 using Prisc.VideoSDK.Editing;
 using Prisc.VideoSDK.Model;
@@ -34,7 +35,13 @@ namespace Prisc.UI.VideoEditor
         DumpRect RowsViewport,
         DumpRect Surface,
         Func<double, double, PixelPoint> SurfaceToScreen,
-        bool CompactRows = false);
+        bool CompactRows = false,
+        DumpMenu RenderMenu = null);
+
+    /// <summary>The Render menu (<see cref="Prisc.UI.Controls.Presets.PresetMenu"/>) as a driver
+    /// sees it: whether it is open, its rows' titles in order ("More options…" included, as of
+    /// its last open), the key of the checked row, and whether "More options…" carries the check.</summary>
+    internal sealed record DumpMenu(bool Open, IReadOnlyList<string> Rows, string CheckedId, bool CheckMore);
 
     /// <summary>The state document's body. Pure, so the test suite can hold it to a known layout.</summary>
     internal static class EditorStateFormat
@@ -71,6 +78,9 @@ namespace Prisc.UI.VideoEditor
                 for (var i = 0; i < rows.Count; i++)
                     WriteRow(json, project, rows[i], i, selected, view);
                 json.WriteEndArray();
+
+                if (view.RenderMenu != null)
+                    WriteMenu(json, "renderMenu", view.RenderMenu);
 
                 json.WriteEndObject();
             }
@@ -114,6 +124,22 @@ namespace Prisc.UI.VideoEditor
             }
             json.WriteEndArray();
 
+            json.WriteEndObject();
+        }
+
+        private static void WriteMenu(Utf8JsonWriter json, string name, DumpMenu menu)
+        {
+            json.WriteStartObject(name);
+            json.WriteBoolean("open", menu.Open);
+            json.WriteStartArray("rows");
+            foreach (var title in menu.Rows ?? Array.Empty<string>())
+                json.WriteStringValue(title);
+            json.WriteEndArray();
+            if (menu.CheckedId != null)
+                json.WriteString("checkedId", menu.CheckedId);
+            else
+                json.WriteNull("checkedId");
+            json.WriteBoolean("checkMore", menu.CheckMore);
             json.WriteEndObject();
         }
 
@@ -202,16 +228,19 @@ namespace Prisc.UI.VideoEditor
         private readonly TimelineControl _timeline;
         private readonly TimelineControl.DumpSources _sources;
         private readonly EditorSession _session;
+        private readonly PresetMenu _renderMenu;
         private bool _pending;
         private bool _disposed;
 
-        public EditorStateDump(string path, Window window, TimelineControl timeline, EditorSession session)
+        public EditorStateDump(string path, Window window, TimelineControl timeline, EditorSession session,
+            PresetMenu renderMenu = null)
         {
             _file = new EditorStateFile(path);
             _window = window;
             _timeline = timeline;
             _sources = timeline.GetDumpSources();
             _session = session;
+            _renderMenu = renderMenu;
 
             _session.ProjectChanged += OnEdited;
             _session.SelectionChanged += OnEdited;
@@ -219,6 +248,8 @@ namespace Prisc.UI.VideoEditor
             _timeline.LayoutUpdated += OnChanged;
             _timeline.PropertyChanged += OnTimelinePropertyChanged;
             _window.PositionChanged += OnWindowMoved;
+            if (_renderMenu != null)
+                _renderMenu.StateChanged += OnChanged;
 
             Schedule();
         }
@@ -232,6 +263,8 @@ namespace Prisc.UI.VideoEditor
             _timeline.LayoutUpdated -= OnChanged;
             _timeline.PropertyChanged -= OnTimelinePropertyChanged;
             _window.PositionChanged -= OnWindowMoved;
+            if (_renderMenu != null)
+                _renderMenu.StateChanged -= OnChanged;
         }
 
         private void OnEdited(object sender, EventArgs e)
@@ -279,7 +312,9 @@ namespace Prisc.UI.VideoEditor
                 ScreenRect(_sources.RowsViewport),
                 ScreenRect(surface),
                 (x, y) => surface.PointToScreen(new Point(x, y)),
-                _timeline.CompactRows);
+                _timeline.CompactRows,
+                _renderMenu == null ? null
+                    : new DumpMenu(_renderMenu.IsOpen, _renderMenu.RowTitles, _renderMenu.CheckedId, _renderMenu.CheckMore));
 
             var state = EditorStateFormat.Build(_session.Project, _session.SelectedItemIds, view);
 

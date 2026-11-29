@@ -124,8 +124,9 @@
                                    Margin="0,6"
                                    HorizontalAlignment="Left"
                                    Fill="#59FFFFFF" />
+                        <!--  width only: a Uniform-stretched shape sits at the top of a square box,
+                              so a chevron (wider than tall) in a 10x10 one rides high  -->
                         <Path Width="10"
-                              Height="10"
                               HorizontalAlignment="Center"
                               VerticalAlignment="Center"
                               Data="{TemplateBinding IconPath}"

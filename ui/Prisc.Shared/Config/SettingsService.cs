@@ -83,12 +83,20 @@ namespace Prisc.Config
                     settings.Hotkeys.MigrateDefaults(writtenWith, platform);
                 }
 
-                // the binder adds a file's list items to whatever list the property already holds,
-                // and the presets start out seeded with the defaults — so a file's presets would
-                // land after the four seeds instead of replacing them. Bind the section on its own.
-                var presets = config.GetSection(nameof(SettingsRoot.Editor) + ":" + nameof(SettingsEditor.ImageSavePresets));
+                // bound on its own so the setter's migration (dropping built-in ids) runs: files
+                // from 17f73f7d stored the built-ins here, and the binder adds a file's list items
+                // to the list the property already holds without going through the setter. The
+                // key is literal: it is the file's, which the property's rename did not change.
+                var presets = config.GetSection(nameof(SettingsRoot.Editor) + ":ImageSavePresets");
                 if (presets.Exists())
-                    settings.Editor.ImageSavePresets = presets.Get<List<ImageSavePreset>>();
+                    settings.Editor.CustomImageSavePresets = presets.Get<List<ImageSavePreset>>();
+
+                // a Copy default that names no preset is Maximum quality, which Copy falls back to
+                // anyway: 17f73f7d kept the id of a preset deleted since, which would otherwise
+                // stay in the file and keep the Saving group's Reset lit with nothing to reset
+                var editor = settings.Editor;
+                if (ImageSaveFormats.Find(editor.AllImageSavePresets(), editor.DefaultCopyPresetId) == null)
+                    editor.DefaultCopyPresetId = ImageSavePreset.MaximumQualityId;
 
                 Debug.WriteLine("Settings were loaded from " + path);
                 return settings;

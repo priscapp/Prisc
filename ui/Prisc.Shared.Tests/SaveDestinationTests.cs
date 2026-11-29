@@ -137,16 +137,16 @@ namespace Prisc.Shared.Tests
             Assert.Equal(expected, ImageSaveFormats.WithExtension(path, format));
         }
 
-        private static readonly List<ImageSavePreset> Presets = ImageSavePreset.CreateDefaults();
+        private static readonly List<ImageSavePreset> Presets = ImageSavePreset.CreateBuiltIns();
 
         [Fact]
         public void ResolveForDestination_KeepsTheRememberedPreset_WhileItWritesThatFormat()
         {
             var balanced = Presets[2];
-            Assert.Same(balanced, ImageSaveFormats.ResolveForDestination(Presets, balanced.Id, "x.webp", Presets[0]));
+            Assert.Same(balanced, ImageSaveFormats.ResolveForDestination(Presets, balanced.Id, null, "x.webp"));
 
-            // the preset was changed to another format since: the first that writes .webp
-            Assert.Same(Presets[1], ImageSaveFormats.ResolveForDestination(Presets, Presets[3].Id, "x.webp", Presets[0]));
+            // the preset writes another format than the file's name says: the first that writes .webp
+            Assert.Same(Presets[1], ImageSaveFormats.ResolveForDestination(Presets, Presets[3].Id, null, "x.webp"));
         }
 
         [Fact]
@@ -154,33 +154,110 @@ namespace Prisc.Shared.Tests
         {
             var onlyPng = new List<ImageSavePreset> { Presets[0] };
 
-            Assert.Same(Presets[0], ImageSaveFormats.ResolveForDestination(onlyPng, Guid.NewGuid(), "x.png", null));
+            Assert.Same(Presets[0], ImageSaveFormats.ResolveForDestination(onlyPng, Guid.NewGuid(), null, "x.png"));
 
             // no preset writes JPEG any more: plain encoder defaults for the file's own format
-            var jpeg = ImageSaveFormats.ResolveForDestination(onlyPng, Presets[3].Id, "x.jpg", Presets[0]);
+            var jpeg = ImageSaveFormats.ResolveForDestination(onlyPng, Presets[3].Id, null, "x.jpg");
             Assert.Equal(ImageSaveFormat.Jpeg, jpeg.Format);
+            Assert.Equal(Guid.Empty, jpeg.Id);
             Assert.Equal(0, jpeg.MaxFileSizeKB);
             Assert.Equal(100, jpeg.ScalePercent);
         }
 
         [Fact]
-        public void ResolveForDialog_PrefersThePresetForTheFilesFormat()
+        public void ResolveForDestination_UsesTheSessionsOwnOptions()
         {
-            var fallback = Presets[0];
-            Assert.Same(Presets[3], ImageSaveFormats.ResolveForDialog(Presets, "photo.jpg", null, fallback));
-            Assert.Same(Presets[2], ImageSaveFormats.ResolveForDialog(Presets, "photo.webp", Presets[2], fallback));
-            Assert.Same(Presets[1], ImageSaveFormats.ResolveForDialog(Presets, "photo.webp", Presets[3], fallback));
-            Assert.Same(fallback, ImageSaveFormats.ResolveForDialog(Presets, "photo.bmp", Presets[3], fallback));
-            Assert.Same(fallback, ImageSaveFormats.ResolveForDialog(Presets, null, null, fallback));
+            var options = new ImageSavePreset { Id = Guid.Empty, Format = ImageSaveFormat.WebP, Quality = 55, ScalePercent = 50 };
+
+            Assert.Same(options, ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, options, "x.webp"));
+
+            // the file was renamed to another format since: by format, never the options
+            Assert.Same(Presets[0], ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, options, "x.png"));
         }
 
         [Fact]
-        public void InferFromSavedPath_FollowsTheTypedExtension()
+        public void ResolveForDestination_SessionOptions_IgnoredWhenSessionPresetIdSet()
         {
-            var offered = Presets[2];
-            Assert.Same(offered, ImageSaveFormats.InferFromSavedPath(Presets, "a.webp", offered));
-            Assert.Same(Presets[0], ImageSaveFormats.InferFromSavedPath(Presets, "a.png", offered));
-            Assert.Same(offered, ImageSaveFormats.InferFromSavedPath(Presets, "a.tiff", offered));
+            // a later save with a preset wins over options left over from an earlier dialog save
+            var options = new ImageSavePreset { Id = Guid.Empty, Format = ImageSaveFormat.WebP, Quality = 55 };
+
+            Assert.Same(Presets[2], ImageSaveFormats.ResolveForDestination(Presets, Presets[2].Id, options, "x.webp"));
+        }
+
+        [Fact]
+        public void ResolveForDestination_LegacyEmptyId_NoSessionOptions_FallsBackByFormat()
+        {
+            // a session 17f73f7d saved with no preset (an empty id) and nothing else recorded
+            Assert.Same(Presets[1], ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, null, "x.webp"));
+            Assert.Same(Presets[3], ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, null, "x.jpeg"));
+        }
+
+        [Fact]
+        public void ResolveForDestination_UnknownExtension_TakesOptionsThenRememberedThenMaximumQuality()
+        {
+            var options = new ImageSavePreset { Id = Guid.Empty, Format = ImageSaveFormat.Jpeg };
+
+            Assert.Same(options, ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, options, "x.tiff"));
+            Assert.Same(Presets[3], ImageSaveFormats.ResolveForDestination(Presets, Presets[3].Id, options, "x.tiff"));
+            Assert.Same(ImageSavePreset.MaximumQuality, ImageSaveFormats.ResolveForDestination(Presets, Guid.NewGuid(), null, "x.tiff"));
+            Assert.Same(ImageSavePreset.MaximumQuality, ImageSaveFormats.ResolveForDestination(Presets, Guid.Empty, null, null));
+        }
+
+        [Fact]
+        public void IsNewLocation_ComparesNormalizedPaths()
+        {
+            var dir = Path.GetTempPath();
+            var destination = Path.Combine(dir, "Shot.png");
+
+            Assert.False(ImageSaveFormats.IsNewLocation(Path.Combine(dir, "sub", "..", "Shot.png"), destination));
+            Assert.True(ImageSaveFormats.IsNewLocation(Path.Combine(dir, "Other.png"), destination));
+            // no destination yet: every save is somewhere new
+            Assert.True(ImageSaveFormats.IsNewLocation(destination, null));
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                Assert.False(ImageSaveFormats.IsNewLocation(Path.Combine(dir, "shot.PNG"), destination));
+        }
+
+        [Fact]
+        public void FileTypeLabel_NamesTheFormat()
+        {
+            Assert.Equal("PNG image", ImageSaveFormats.FileTypeLabel(ImageSaveFormat.Png));
+            Assert.Equal("JPEG image", ImageSaveFormats.FileTypeLabel(ImageSaveFormat.Jpeg));
+            Assert.Equal("WebP image", ImageSaveFormats.FileTypeLabel(ImageSaveFormat.WebP));
+        }
+
+        [Fact]
+        public void ResolveImagePath_ABareNameGoesInTheDefaultFolder_WithTheFormatsExtension()
+        {
+            var dir = Path.GetTempPath();
+
+            Assert.Equal(Path.Combine(dir, "shot.webp"), ImageSaveFormats.ResolveImagePath("shot", dir, ImageSaveFormat.WebP, out var problem));
+            Assert.Null(problem);
+            Assert.Equal(Path.Combine(dir, "shot.jpeg"), ImageSaveFormats.ResolveImagePath("  shot.jpeg ", dir, ImageSaveFormat.Jpeg, out _));
+            // a leftover image extension of another format is replaced, any other kept and appended to
+            Assert.Equal(Path.Combine(dir, "shot.png"), ImageSaveFormats.ResolveImagePath("shot.bmp", dir, ImageSaveFormat.Png, out _));
+            Assert.Equal(Path.Combine(dir, "v1.2 notes.png"), ImageSaveFormats.ResolveImagePath("v1.2 notes", dir, ImageSaveFormat.Png, out _));
+
+            var full = Path.Combine(dir, "elsewhere", "a.png");
+            Assert.Equal(full, ImageSaveFormats.ResolveImagePath(full, Path.Combine(dir, "ignored"), ImageSaveFormat.Png, out _));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData(null)]
+        [InlineData(".png")]
+        public void ResolveImagePath_RejectsAMissingName(string text)
+        {
+            Assert.Null(ImageSaveFormats.ResolveImagePath(text, Path.GetTempPath(), ImageSaveFormat.Png, out var problem));
+            Assert.False(String.IsNullOrEmpty(problem));
+        }
+
+        [Fact]
+        public void ResolveImagePath_RejectsAnInvalidFileName()
+        {
+            var bad = OperatingSystem.IsWindows() ? "a<b>.png" : "a\0b.png";
+            Assert.Null(ImageSaveFormats.ResolveImagePath(bad, Path.GetTempPath(), ImageSaveFormat.Png, out var problem));
+            Assert.Contains("can't be used", problem);
         }
 
         // ---- importing a file ----------------------------------------------------------------

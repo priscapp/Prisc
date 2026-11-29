@@ -12,6 +12,8 @@
                 <ResourceInclude Source="avares://Prisc.Ui/Controls/Tray/TrayTips.axaml" />
                 <!-- An editor's labeled accent action (the image editor's Save) and its flyout rows. -->
                 <ResourceInclude Source="avares://Prisc.Ui/Assets/ActionThemes.axaml" />
+                <!-- The segmented-bar cell of the options dialogs and the preset fields. -->
+                <ResourceInclude Source="avares://Prisc.Ui/Assets/SegmentCell.axaml" />
             </ResourceDictionary.MergedDictionaries>
             <!-- Prisc brand color — single source for the logo (and anything else brand-tinted). -->
             <Color x:Key="PriscAccentColor">#00AFF0</Color>

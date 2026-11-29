@@ -1,0 +1,32 @@
+<UserControl
+    x:Class="Prisc.UI.Controls.Presets.PresetMenu"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--  The preset menu both editors hang off their primary action (the image editor's Save, the
+          video editor's Render): the built-in presets, the user's own (each with an X), then
+          "More options…". Rows are built in code from an IPresetMenuSource on every open. The same
+          card as the rename flyout: it wears the app theme rather than either chrome, so it states
+          its own ink, and the offsets cancel the 10px shadow margin so the visible edge lines up
+          with the button's right edge and sits 2px under it.  -->
+    <Popup
+        x:Name="popup"
+        HorizontalOffset="10"
+        IsLightDismissEnabled="True"
+        Placement="BottomEdgeAlignedRight"
+        VerticalOffset="-8">
+        <Border
+            x:Name="popupRoot"
+            Width="260"
+            Margin="10"
+            Padding="6"
+            Background="{DynamicResource ApplicationBackgroundBrush}"
+            BorderBrush="{DynamicResource SemiColorBorder}"
+            BorderThickness="1"
+            BoxShadow="0 2 8 0 #80000000"
+            CornerRadius="8"
+            TextElement.Foreground="{DynamicResource SemiColorText0}">
+            <StackPanel x:Name="rowsPanel" />
+        </Border>
+    </Popup>
+</UserControl>

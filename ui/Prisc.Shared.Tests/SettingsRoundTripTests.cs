@@ -481,6 +481,63 @@ namespace Prisc.Shared.Tests
         }
 
         [Fact]
+        public void VideoEditor_RenderPresets_RoundTrip()
+        {
+            var created = new DateTime(2026, 11, 1, 12, 30, 0, DateTimeKind.Utc);
+            var preset = new RenderUserPreset
+            {
+                Id = "0123456789abcdef0123456789abcdef",
+                Name = "Discord",
+                Crf = 27,
+                MaxHeight = 720,
+                MaxFps = 30,
+                HardwareEncoder = true,
+                Container = VideoContainer.Mkv,
+                CopyToClipboard = true,
+                ShowInFolder = true,
+                DeleteSession = true,
+                CreatedUtc = created,
+            };
+            var untitled = new RenderUserPreset { Id = "fedcba9876543210fedcba9876543210", Name = "", Crf = 18 };
+
+            var original = new SettingsRoot();
+            original.VideoEditor.RenderUserPresets = new() { preset, untitled };
+            original.VideoEditor.LastRenderPreset = RenderPreset.User;
+            original.VideoEditor.LastUserRenderPresetId = preset.Id;
+
+            SettingsService.Save(original, _path);
+            var loaded = SettingsService.Load(_path).VideoEditor;
+
+            // exactly the two (the list starts empty, so the binder's append is harmless here)
+            Assert.Equal(2, loaded.RenderUserPresets.Count);
+            var p = loaded.RenderUserPresets[0];
+            Assert.Equal((preset.Id, "Discord", 27, 720, 30), (p.Id, p.Name, p.Crf, p.MaxHeight, p.MaxFps));
+            Assert.True(p.HardwareEncoder && p.CopyToClipboard && p.ShowInFolder && p.DeleteSession);
+            Assert.Equal(VideoContainer.Mkv, p.Container);
+            Assert.Equal(created, p.CreatedUtc.ToUniversalTime());
+            // a preset with no name survives (the menu shows it as "Untitled")
+            Assert.Equal(untitled.Id, loaded.RenderUserPresets[1].Id);
+            Assert.True(String.IsNullOrEmpty(loaded.RenderUserPresets[1].Name));
+
+            Assert.Equal(RenderPreset.User, loaded.LastRenderPreset);
+            Assert.Equal(preset.Id, loaded.LastUserRenderPresetId);
+        }
+
+        [Fact]
+        public void Editor_RenderPresetsPlaceholder_IsNotWritten()
+        {
+            SettingsService.Save(new SettingsRoot(), _path);
+
+            var json = File.ReadAllText(_path);
+            Assert.DoesNotContain("\"RenderPresets\"", json);
+            Assert.Same(SettingsPlaceholder.Instance, SettingsService.Load(_path).Editor.RenderPresets);
+
+            // read-only, so a group Reset and the reset tests leave it alone
+            var pd = TypeDescriptor.GetProperties(typeof(SettingsEditor))[nameof(SettingsEditor.RenderPresets)];
+            Assert.True(pd.IsReadOnly);
+        }
+
+        [Fact]
         public void GifOptions_DefaultToBalancedQualityAndNoSizeCap_AndRoundTrip()
         {
             // the size caps are passed to prisc_vid2gif only when non-zero (its parser rejects 0), so the

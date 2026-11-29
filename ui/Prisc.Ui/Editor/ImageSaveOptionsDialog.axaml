@@ -1,0 +1,21 @@
+<presets:PresetOptionsDialog
+    x:Class="Prisc.UI.ImageSaveOptionsDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:presets="using:Prisc.UI.Controls.Presets"
+    Title="Save image"
+    Width="520"
+    Background="{DynamicResource ApplicationBackgroundBrush}"
+    CanResize="False"
+    ShowInTaskbar="False"
+    SizeToContent="Height"
+    WindowStartupLocation="CenterOwner">
+
+    <!--  The image editor's "More options…": the preset fields (ImagePresetFields) over the shared
+          options layout, the render dialog's in shape.  -->
+    <presets:PresetOptionsLayout
+        x:Name="layout"
+        PathTip="The full path the image is saved to. Its extension follows the format."
+        PrimaryText="Save" />
+
+</presets:PresetOptionsDialog>

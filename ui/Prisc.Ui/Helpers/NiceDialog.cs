@@ -190,99 +190,57 @@ namespace Prisc.UI.Helpers
             return null;
         }
 
-        /// <summary>Where a save dialog said to save, and as which preset.</summary>
-        public sealed record SaveImageChoice(string Path, ImageSavePreset Preset);
+        /// <summary>A save format as a picker file type ("PNG image", *.png).</summary>
+        public static FilePickerFileType ImageFileType(ImageSaveFormat format) => new(ImageSaveFormats.FileTypeLabel(format))
+        {
+            Patterns = ImageSaveFormats.Extensions(format).Select(e => "*." + e).ToArray(),
+            MimeTypes = new[] { ImageSaveFormats.MimeType(format) },
+            AppleUniformTypeIdentifiers = new[] { ImageSaveFormats.AppleUniformTypeIdentifier(format) },
+        };
 
         /// <summary>
-        /// The image editor's save dialog: one file type per save preset ("Maximum quality (PNG)"),
-        /// opening on <paramref name="preselected"/> in <paramref name="directory"/> with
-        /// <paramref name="fileName"/> (no extension) filled in. The type the user leaves picked is
-        /// the preset; where the platform cannot say which that was (<see cref="SaveFilePickerResult.SelectedFileType"/>
-        /// is null), it is inferred from the extension the file ended up with. Either way the
-        /// returned path carries the preset's extension: a name typed with another one is renamed
-        /// (and a file already there under the new name is confirmed, the OS having only asked about
-        /// the name it saw). Writes nothing; null when cancelled.
+        /// The image editor's save dialog for one preset: <paramref name="format"/> is its only file
+        /// type, and it opens in <paramref name="directory"/> with <paramref name="fileName"/> (no
+        /// extension) filled in. The OS asks before replacing the file the user picked; the returned
+        /// path always carries the format's extension, and when a name typed with another one is
+        /// renamed, a file already there under the new name is confirmed too (the OS having only
+        /// asked about the name it saw). Writes nothing; null when cancelled.
         /// </summary>
-        public static async Task<SaveImageChoice> ShowSaveImagePresetDialog(Visual parent, IReadOnlyList<ImageSavePreset> presets,
-            ImageSavePreset preselected, string directory, string fileName)
+        public static async Task<string> ShowSaveImageDialog(Visual parent, ImageSaveFormat format, string title,
+            string directory, string fileName)
         {
-            if (presets == null || presets.Count == 0)
-                throw new ArgumentException("There is no save preset to save with.", nameof(presets));
-
             using var storage = GetOrCreateWindowStorage(parent);
             var provider = storage.Provider;
 
             if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 directory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
-            var types = presets.Select(p => new FilePickerFileType(p.DisplayName)
-            {
-                Patterns = ImageSaveFormats.Extensions(p.Format).Select(e => "*." + e).ToArray(),
-                MimeTypes = new[] { ImageSaveFormats.MimeType(p.Format) },
-                AppleUniformTypeIdentifiers = new[] { ImageSaveFormats.AppleUniformTypeIdentifier(p.Format) },
-            }).ToList();
-
-            var offeredIndex = IndexOfPreset(presets, preselected);
-            var offered = offeredIndex >= 0 ? presets[offeredIndex] : presets[0];
-            var offeredType = types[Math.Max(0, offeredIndex)];
-
+            var type = ImageFileType(format);
             var options = new FilePickerSaveOptions
             {
-                Title = "Save Image",
+                Title = String.IsNullOrWhiteSpace(title) ? "Save Image" : title,
                 SuggestedFileName = fileName,
-                DefaultExtension = ImageSaveFormats.Extension(offered.Format),
+                DefaultExtension = ImageSaveFormats.Extension(format),
                 ShowOverwritePrompt = true,
-                FileTypeChoices = types,
-                SuggestedFileType = offeredType,
+                FileTypeChoices = new[] { type },
+                SuggestedFileType = type,
             };
 
             if (Directory.Exists(directory))
                 options.SuggestedStartLocation = await provider.TryGetFolderFromPathAsync(directory);
 
-            var result = await provider.SaveFilePickerWithResultAsync(options);
-            var file = result.File?.TryGetLocalPath();
+            var picked = await provider.SaveFilePickerAsync(options);
+            var file = picked?.TryGetLocalPath();
             if (String.IsNullOrEmpty(file))
                 return null; // canceled
 
-            ImageSavePreset preset = null;
-            if (result.SelectedFileType is { } selected)
-            {
-                var index = types.IndexOf(selected);
-                if (index < 0)
-                    index = types.FindIndex(t => t.Name == selected.Name);
-                if (index >= 0)
-                    preset = presets[index];
-            }
-
-            preset ??= ImageSaveFormats.InferFromSavedPath(presets, file, offered);
-
-            var path = ImageSaveFormats.WithExtension(file, preset.Format);
+            var path = ImageSaveFormats.WithExtension(file, format);
             if (!String.Equals(path, file, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
                 && !await ShowYesNoPromptAsync(parent, NiceDialogIcon.Warning,
                     $"{Path.GetFileName(path)} already exists. Do you want to replace it?", "Confirm Save As"))
                 return null;
 
-            return new SaveImageChoice(path, preset);
-        }
-
-        private static int IndexOfPreset(IReadOnlyList<ImageSavePreset> presets, ImageSavePreset preset)
-        {
-            if (preset == null)
-                return -1;
-
-            for (int i = 0; i < presets.Count; i++)
-            {
-                if (ReferenceEquals(presets[i], preset))
-                    return i;
-            }
-
-            for (int i = 0; i < presets.Count; i++)
-            {
-                if (presets[i]?.Id == preset.Id)
-                    return i;
-            }
-
-            return -1;
+            return path;
         }
 
         /// <summary>The visible window <paramref name="parent"/> is in, or null: a window dialog without
