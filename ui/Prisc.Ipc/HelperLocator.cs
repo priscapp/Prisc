@@ -18,13 +18,13 @@ namespace Prisc.Ipc
     /// recorder, share_region and vid2gif in <c>recorder/</c>);</item>
     /// <item>the dev walk-up: at each ancestor holding <c>Cargo.toml</c>, the newer of
     /// <c>target/debug</c> and <c>target/release</c> (debug wins a tie). Prisc.VideoRender instead
-    /// probes <c>ui/Prisc.VideoRender/bin/{Debug,Release}/net10.0</c> at each ancestor. The walk
+    /// probes <c>ui/Prisc.VideoRender/bin/{Debug,Release}/net11.0</c> at each ancestor. The walk
     /// carries on past a <c>Cargo.toml</c> with nothing built under it (a crate manifest below the
     /// workspace root).</item>
     /// </list>
     /// A path list is what makes an out-of-tree Prisc.Ui <c>OutDir</c> work, where the walk-up finds
     /// no <c>Cargo.toml</c> and no single directory holds both the Rust helpers and VideoRender:
-    /// <c>&lt;repo&gt;/target/debug:&lt;repo&gt;/ui/Prisc.VideoRender/bin/Debug/net10.0</c>
+    /// <c>&lt;repo&gt;/target/debug:&lt;repo&gt;/ui/Prisc.VideoRender/bin/Debug/net11.0</c>
     /// (<c>;</c> on Windows).
     /// </summary>
     public static class HelperLocator

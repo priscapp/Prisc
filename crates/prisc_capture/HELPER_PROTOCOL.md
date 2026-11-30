@@ -646,7 +646,7 @@ halves agree on what "valid" means.
 
 ## 7. C# side (`ui/Prisc.Ipc`)
 
-`Prisc.Ipc.csproj`: net10.0, `RootNamespace Prisc.Ipc`, `Nullable disable`, no package
+`Prisc.Ipc.csproj`: net11.0, `RootNamespace Prisc.Ipc`, `Nullable disable`, no package
 references, `AllowUnsafeBlocks` off, `InternalsVisibleTo Prisc.Ipc.Tests`. It has no native
 interop of its own: the stdout guard, the kill-on-close job and the foreground grant are
 prisc_interop exports reached through `ui/Prisc.Interop` (`StdoutGuard`, `KillOnCloseJob`,
@@ -690,7 +690,7 @@ too.
 elsewhere), probed in order. That covers an out-of-tree Prisc.Ui `OutDir`, where the dev
 walk-up finds no `Cargo.toml` and one directory cannot hold both the Rust helpers and
 VideoRender. Documented dev value:
-`<repo>/target/debug;<repo>/ui/Prisc.VideoRender/bin/Debug/net10.0` (`:` on Unix).
+`<repo>/target/debug;<repo>/ui/Prisc.VideoRender/bin/Debug/net11.0` (`:` on Unix).
 
 Probe order for file name `f` = `NativeProbe.ExeName(stem)`, first existing wins:
 
@@ -704,7 +704,7 @@ Probe order for file name `f` = `NativeProbe.ExeName(stem)`, first existing wins
    `target/{debug,release}/build/prisc_interop/*/out/f`, newest wins: building a crate that depends on prisc_interop
    leaves the library there without copying it up, so `target/<profile>/f` alone can be a stale
    copy that fails the ABI check. Stem `Prisc.VideoRender` instead probes
-   `ui/Prisc.VideoRender/bin/{Debug,Release}/net10.0/f` at each ancestor, newer wins. Keep
+   `ui/Prisc.VideoRender/bin/{Debug,Release}/net11.0/f` at each ancestor, newer wins. Keep
    walking past a `Cargo.toml` with nothing built.
 
 `EnsureExecutable` (from `HelperBinary`) is applied to every hit on Unix. The FFmpeg directory

@@ -4,7 +4,7 @@
        Avalonia, no FFmpeg, so it runs in CI's fast test job right after `cargo build -p prisc_interop`.
        Run with PRISC_INTEROP_REQUIRED=1 to fail instead of skip when the library is missing. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>

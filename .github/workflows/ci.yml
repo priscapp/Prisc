@@ -118,11 +118,11 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # SDK 10 is required: Avalonia 12's XAML generators target Roslyn 4.14, and older SDKs skip them as CS9057 so the x:Name fields go missing.
+      # SDK 11 is required: the projects target net11.0.
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       # App crates only. The recorder crates build libobs from their build scripts, so they
       # are built and tested in build-recorder.yml (their clippy is not gated yet).
@@ -259,7 +259,7 @@ jobs:
           # The app takes a native path; the file checks below use the shell's.
           if [ "$RUNNER_OS" = Windows ]; then probe="$(pwd -W)/probe-out/probe.json"; else probe="$PWD/probe-out/probe.json"; fi
           status=0
-          "ui/Prisc.Ui/bin/Release/net10.0/Prisc.Ui${{ runner.os == 'Windows' && '.exe' || '' }}" --interop-probe "$probe" || status=$?
+          "ui/Prisc.Ui/bin/Release/net11.0/Prisc.Ui${{ runner.os == 'Windows' && '.exe' || '' }}" --interop-probe "$probe" || status=$?
           if [ ! -s probe-out/probe.json ]; then
             echo "::error::the interop probe wrote no results (exit code $status)"
             exit 1
@@ -309,11 +309,11 @@ jobs:
           # nbgv needs full history to compute the version height.
           fetch-depth: 0
 
-      # SDK 10 is required: Avalonia 12's XAML generators target Roslyn 4.14, and older SDKs skip them as CS9057 so the x:Name fields go missing.
+      # SDK 11 is required: the projects target net11.0.
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

@@ -123,6 +123,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Stays on 10 while the app targets net11.0: this job builds nothing, and vpk's tool assets
+      # target net8-net10 and don't roll forward to an 11 runtime.
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v6
         with:

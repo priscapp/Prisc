@@ -5,7 +5,7 @@
        PackageReference and no ProjectReference: Prisc.Shared, Prisc.Ipc, Prisc.VideoSDK and
        Prisc.Ui all reference this leaf, so anything added here is added to all of them. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <RootNamespace>Prisc.Interop</RootNamespace>

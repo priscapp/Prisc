@@ -12,7 +12,7 @@ namespace Prisc.Interop
     /// <item>the base directory, then its <c>recorder/</c> subdirectory (the release layout);</item>
     /// <item>the dev walk-up: at each ancestor holding <c>Cargo.toml</c>, the newer of
     /// <c>target/debug</c> and <c>target/release</c> (debug wins a tie), plus their
-    /// <c>build/&lt;crate&gt;/*/out/</c> for a library. Prisc.VideoRender instead probes <c>ui/Prisc.VideoRender/bin/{Debug,Release}/net10.0</c>
+    /// <c>build/&lt;crate&gt;/*/out/</c> for a library. Prisc.VideoRender instead probes <c>ui/Prisc.VideoRender/bin/{Debug,Release}/net11.0</c>
     /// at each ancestor. The walk carries on past a <c>Cargo.toml</c> with nothing built under it.</item>
     /// </list>
     /// Prisc.Ipc's <c>HelperLocator</c> is the facade most callers use; it delegates here.
@@ -68,8 +68,8 @@ namespace Prisc.Interop
                 if (isVideoRender)
                 {
                     var project = Path.Combine(current.FullName, "ui", VideoRenderStem, "bin");
-                    hit = Newer(Path.Combine(project, "Debug", "net10.0", fileName),
-                                Path.Combine(project, "Release", "net10.0", fileName));
+                    hit = Newer(Path.Combine(project, "Debug", "net11.0", fileName),
+                                Path.Combine(project, "Release", "net11.0", fileName));
                 }
                 else if (File.Exists(Path.Combine(current.FullName, "Cargo.toml")))
                 {

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 - A stable [Rust toolchain](https://rustup.rs)
 - For video recording, the video editor, `Prisc.VideoRender` and the FFmpeg-gated tests: the native
   toolchain in [Recording stack (libobs)](#recording-stack-libobs) below (`cargo rec` stages FFmpeg
@@ -59,14 +59,14 @@ Prisc.Ui spawns its helpers (`prisc_capture`, `prisc_scroll_driver`, `prisc_reco
    separated like `PATH` (`;` on Windows, `:` elsewhere),
 2. the app directory, then its `recorder/` subdirectory (the release layout),
 3. walking up to the workspace `Cargo.toml`, the newer of `target/debug` and `target/release` (the
-   dev layout); `Prisc.VideoRender` is looked for in `ui/Prisc.VideoRender/bin/{Debug,Release}/net10.0`.
+   dev layout); `Prisc.VideoRender` is looked for in `ui/Prisc.VideoRender/bin/{Debug,Release}/net11.0`.
 
 A Prisc.Ui built inside the checkout needs no variable. One built to an out-of-tree `OutDir` finds no
 `Cargo.toml` on the way up and no single directory that holds both the Rust helpers and
 `Prisc.VideoRender`, so set the list to both:
 
 ```sh
-PRISC_HELPERS_DIR="<repo>/target/debug:<repo>/ui/Prisc.VideoRender/bin/Debug/net10.0"
+PRISC_HELPERS_DIR="<repo>/target/debug:<repo>/ui/Prisc.VideoRender/bin/Debug/net11.0"
 ```
 
 (`;` instead of `:` on Windows.) The only other variable is `PRISC_FFMPEG_PATH`, which names the

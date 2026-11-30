@@ -92,7 +92,7 @@ namespace Prisc.Ipc.Tests
             Touch("repo", "crates", "foo", "Cargo.toml");
             var debug = Stamp(Touch("repo", "target", "debug", Recorder), 10);
             var release = Stamp(Touch("repo", "target", "release", Recorder), 20);
-            var app = Dir("repo", "crates", "foo", "bin", "Debug", "net10.0");
+            var app = Dir("repo", "crates", "foo", "bin", "Debug", "net11.0");
 
             Assert.Equal(debug, HelperLocator.Find(Recorder, null, app));
 
@@ -122,9 +122,9 @@ namespace Prisc.Ipc.Tests
         [Fact]
         public void VideoRender_is_found_in_its_project_output_without_a_cargo_manifest()
         {
-            var debug = Stamp(Touch("repo", "ui", "Prisc.VideoRender", "bin", "Debug", "net10.0", VideoRender), 10);
-            var release = Stamp(Touch("repo", "ui", "Prisc.VideoRender", "bin", "Release", "net10.0", VideoRender), 20);
-            var app = Dir("repo", "ui", "Prisc.Ui", "bin", "Debug", "net10.0");
+            var debug = Stamp(Touch("repo", "ui", "Prisc.VideoRender", "bin", "Debug", "net11.0", VideoRender), 10);
+            var release = Stamp(Touch("repo", "ui", "Prisc.VideoRender", "bin", "Release", "net11.0", VideoRender), 20);
+            var app = Dir("repo", "ui", "Prisc.Ui", "bin", "Debug", "net11.0");
 
             Assert.Equal(debug, HelperLocator.Find(VideoRender, null, app));
             Stamp(release, 1);
