@@ -36,8 +36,8 @@ namespace Prisc.Config
         public SettingsUpload Uploads { get; set; } = new SettingsUpload();
 
         /// <summary>
-        /// Whether the "Upload with Prisc" shell entry (the Win11 sparse package) should be
-        /// registered right now.
+        /// Whether the shell extension's "Upload with Prisc" verb should show right now (the
+        /// <c>UploadVerb</c> flag; the package itself is registered whenever Prisc is installed).
         /// <see cref="SettingsGeneral.RegisterExplorerContextMenu"/> is the user's preference, but
         /// the entry does nothing except start an upload, so with uploads off it would offer a
         /// feature that is turned off — every other upload entry point disappears in that state,

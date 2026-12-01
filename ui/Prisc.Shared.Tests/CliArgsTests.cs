@@ -74,5 +74,70 @@ namespace Prisc.Shared.Tests
         {
             Assert.Null(CliArgs.ParseUploadVerbExecutable(command));
         }
+
+        [Fact]
+        public void EditCommand_ParsesAsEdit_WithItsPaths()
+        {
+            var command = CliArgs.Parse(new[] { "edit", @"C:\a.png", @"C:\b.jpg" });
+            Assert.Equal(CliCommandKind.Edit, command.Kind);
+            Assert.Equal(new[] { @"C:\a.png", @"C:\b.jpg" }, command.Paths);
+            Assert.True(command.HasWork);
+        }
+
+        [Fact]
+        public void EditCommand_IsCaseInsensitive()
+        {
+            Assert.Equal(CliCommandKind.Edit, CliArgs.Parse(new[] { "EDIT", @"C:\a.png" }).Kind);
+        }
+
+        [Fact]
+        public void EditCommand_IsNeverAnUpload()
+        {
+            // the forwarder batches uploads; an edit request must never land in that batch
+            Assert.Empty(CliArgs.ExtractUploadPaths(new[] { "edit", @"C:\a.png" }));
+            Assert.Equal(new[] { @"C:\a.png" }, CliArgs.ExtractEditPaths(new[] { "edit", @"C:\a.png" }));
+        }
+
+        [Fact]
+        public void UploadCommand_IsNeverAnEdit()
+        {
+            Assert.Empty(CliArgs.ExtractEditPaths(new[] { "upload", @"C:\a.png" }));
+            Assert.Empty(CliArgs.ExtractEditPaths(new[] { @"C:\a.png" }));
+        }
+
+        [Fact]
+        public void BarePaths_ParseAsAnUpload()
+        {
+            var command = CliArgs.Parse(new[] { @"C:\a.txt" });
+            Assert.Equal(CliCommandKind.Upload, command.Kind);
+            Assert.Equal(new[] { @"C:\a.txt" }, command.Paths);
+        }
+
+        [Fact]
+        public void PathNamedEdit_IsNotMistakenForTheCommand()
+        {
+            var command = CliArgs.Parse(new[] { @"C:\files\edit" });
+            Assert.Equal(CliCommandKind.Upload, command.Kind);
+            Assert.Equal(new[] { @"C:\files\edit" }, command.Paths);
+        }
+
+        [Theory]
+        [InlineData("edit")]
+        [InlineData("upload")]
+        public void CommandWord_Alone_IsNothingToDo(string word)
+        {
+            var command = CliArgs.Parse(new[] { word });
+            Assert.Equal(CliCommandKind.None, command.Kind);
+            Assert.False(command.HasWork);
+            Assert.Empty(command.Paths);
+        }
+
+        [Fact]
+        public void NullOrEmpty_ParsesAsNothing()
+        {
+            Assert.False(CliArgs.Parse(null).HasWork);
+            Assert.False(CliArgs.Parse(Array.Empty<string>()).HasWork);
+            Assert.Equal(CliCommandKind.None, CliArgs.Parse(null).Kind);
+        }
     }
 }

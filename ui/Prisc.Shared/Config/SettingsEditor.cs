@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 using Avalonia.Media;
@@ -299,6 +301,103 @@ namespace Prisc.Config
             set => Set(ref _tools, value);
         }
 
+        /// <summary>The user's own save presets, listed under the built-ins
+        /// (<see cref="ImageSavePreset.BuiltIns"/>, which are never stored) in Save's menu. Empty by
+        /// default. Replace the list rather than mutating it, so the change is raised; the presets
+        /// are records, so an edit is a <c>with</c> copy. The setter drops nulls and entries whose
+        /// id is a built-in's: the migration of 17f73f7d's files, which stored the four built-ins
+        /// here as editable seeds. Still written under that build's key, so its custom presets
+        /// carry over.</summary>
+        [Category("Image Editor")]
+        [DisplayName("Save presets")]
+        [Description("Presets in Save's menu. Add your own here, or save one from More options.")]
+        [ConfigurationKeyName("ImageSavePresets"), JsonPropertyName("ImageSavePresets")]
+        public List<ImageSavePreset> CustomImageSavePresets
+        {
+            get => _customImageSavePresets;
+            set => Set(ref _customImageSavePresets,
+                (value ?? new List<ImageSavePreset>()).Where(p => p != null && !ImageSavePreset.IsBuiltInId(p.Id)).ToList());
+        }
+
+        /// <summary>The preset Save's menu checks for a session that has not saved yet: the one
+        /// the last save used. <see cref="Guid.Empty"/> when that came from "More options…" with
+        /// values matching no preset (see <see cref="LastCustomSaveOptions"/>). Written even then,
+        /// so "More options…" is remembered too.</summary>
+        [Browsable(false)]
+        public Guid LastSavePresetId
+        {
+            get => _lastSavePresetId;
+            set => Set(ref _lastSavePresetId, value);
+        }
+
+        /// <summary>The values the save options dialog was last accepted with, which it opens on
+        /// next time when nothing closer (the session's own) applies. Prefills the dialog only:
+        /// Save never encodes with it (a session's ad-hoc values are its own, in its session file).
+        /// Null until the dialog has been used.</summary>
+        [Browsable(false)]
+        public ImageSavePreset LastCustomSaveOptions
+        {
+            get => _lastCustomSaveOptions;
+            set => Set(ref _lastCustomSaveOptions, value);
+        }
+
+        /// <summary>The preset Copy encodes the clipboard image with (and the file it offers
+        /// alongside it): a built-in or a custom preset. When the preset is deleted, Maximum
+        /// quality stands in.</summary>
+        [Category("Image Editor")]
+        [DisplayName("Copy with")]
+        [Description("Copy shrinks and compresses the image the same way, and also puts it on the clipboard as a file, so chat apps attach the smaller file.")]
+        public Guid DefaultCopyPresetId
+        {
+            get => _defaultCopyPresetId;
+            set => Set(ref _defaultCopyPresetId, value);
+        }
+
+        /// <summary>
+        /// Default for <see cref="RegisterExplorerEditVerb"/>: the same as the upload entry's
+        /// (<see cref="SettingsGeneral.DefaultRegisterExplorerContextMenu"/>) — Windows-only, and
+        /// never in debug builds, which are not installed and so cannot register anything.
+        /// </summary>
+        public static bool DefaultRegisterExplorerEditVerb { get; } =
+#if DEBUG
+            false;
+#else
+            OperatingSystem.IsWindows();
+#endif
+
+        /// <summary>"Edit with Prisc" in Explorer's right-click menu: the shell extension's edit
+        /// verb, shown or hidden by the <c>EditVerb</c> flag (the extension itself, with Prisc's
+        /// "Open with" entries, is registered whenever Prisc is installed). macOS has no such verb;
+        /// it lists Prisc under Open With from the bundle's own document types.</summary>
+        [Category("Image Editor")]
+        [HiddenOnMacOS]
+        [DisplayName("Add 'Edit with Prisc' to Explorer")]
+        [Description("Shows 'Edit with Prisc' when you right-click an image or a video in Explorer. Prisc is listed under 'Open with' either way; your default apps are not changed.")]
+        public bool RegisterExplorerEditVerb
+        {
+            get => _registerExplorerEditVerb;
+            set => Set(ref _registerExplorerEditVerb, value);
+        }
+
+        /// <summary>The video editor's own render presets, edited on this page beside the image
+        /// editor's (they live in <see cref="SettingsVideoEditor.RenderUserPresets"/>). Holds no
+        /// value: it only gives the settings page a row to place the list at. Not written.</summary>
+        [Category("Video Editor")]
+        [VisibleWhen(nameof(SettingsRecording.Mode), RecordingMode.Studio, Section = nameof(SettingsRoot.Recording))]
+        [DisplayName("Render presets")]
+        [Description("Presets in Render's menu. Add your own here, or save one from More options.")]
+        [JsonIgnore]
+        public SettingsPlaceholder RenderPresets => SettingsPlaceholder.Instance;
+
+        /// <summary>Every save preset, as Save's menu lists them: the built-ins, then the user's.</summary>
+        public IReadOnlyList<ImageSavePreset> AllImageSavePresets() =>
+            ImageSavePreset.BuiltIns.Concat(CustomImageSavePresets ?? Enumerable.Empty<ImageSavePreset>()).ToList();
+
+        /// <summary>The preset Copy uses: <see cref="DefaultCopyPresetId"/>'s (built-in or custom),
+        /// or Maximum quality when that one was deleted.</summary>
+        public ImageSavePreset ResolveCopyPreset() =>
+            ImageSaveFormats.Find(AllImageSavePresets(), DefaultCopyPresetId) ?? ImageSavePreset.MaximumQuality;
+
         [Category("Sessions")]
         [DisplayName("Delete sessions after")]
         [Description("Remove captures older than this from Recent, except starred items.")]
@@ -371,5 +470,10 @@ namespace Prisc.Config
         private EditorLayout _editorLayout = EditorLayout.Modern;
         private ToolbarOverflow _editorToolbarOverflow = ToolbarOverflow.Wrap;
         private bool _captureMediaKeys;
+        private List<ImageSavePreset> _customImageSavePresets = new List<ImageSavePreset>();
+        private Guid _lastSavePresetId = ImageSavePreset.MaximumQualityId;
+        private ImageSavePreset _lastCustomSaveOptions;
+        private Guid _defaultCopyPresetId = ImageSavePreset.MaximumQualityId;
+        private bool _registerExplorerEditVerb = DefaultRegisterExplorerEditVerb;
     }
 }

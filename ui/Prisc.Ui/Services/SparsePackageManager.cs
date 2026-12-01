@@ -8,9 +8,13 @@ using Velopack.Locators;
 namespace Prisc.UI
 {
     /// <summary>
-    /// Backs the Windows 11 half of "Add 'Upload with Prisc' to the Explorer context menu"
-    /// (<see cref="Prisc.Config.SettingsGeneral.RegisterExplorerContextMenu"/>, gated on uploads
-    /// being on at all — see <see cref="Prisc.Config.SettingsRoot.ShouldRegisterExplorerContextMenu"/>).
+    /// Registers the shell extension: "Upload with Prisc" and "Edit with Prisc" in Explorer's
+    /// right-click menu, and Prisc's "Open with" entries for images and videos. The package is part
+    /// of an installed Prisc rather than a setting: it is registered on install and kept at the
+    /// app's version (startup and the update hook re-register it), and only the uninstall hook
+    /// removes it. The settings — <see cref="Prisc.Config.SettingsRoot.ShouldRegisterExplorerContextMenu"/>
+    /// and <see cref="Prisc.Config.SettingsEditor.RegisterExplorerEditVerb"/> — only show or hide the
+    /// two verbs, through <see cref="ShellExtFlags"/>.
     ///
     /// Windows 11 only shows packaged apps in its compact right-click menu, so this registers a
     /// sparse MSIX package: an unpackaged manifest-only package whose ExternalLocation points at the
@@ -24,7 +28,7 @@ namespace Prisc.UI
     /// Registration goes through <c>powershell.exe</c> (Add-AppxPackage/Get-AppxPackage): the
     /// plain net11.0 TFM has no WinRT projection for the PackageManager API, and shelling out
     /// keeps it that way. The DLL ships named for the extension crate's own version
-    /// (<c>PriscShellExt_1.0.0.dll</c>, independent of the app version) and is copied out of
+    /// (<c>PriscShellExt_1.1.0.dll</c>, independent of the app version) and is copied out of
     /// <c>current\</c> to the install root under that same name: Explorer's file lock can never
     /// block Velopack's directory swap, an unchanged extension needs no copy at all across app
     /// updates, and a changed one arrives under a fresh filename that a lock on the old copy
@@ -73,7 +77,7 @@ namespace Prisc.UI
         /// failure — the shell extension's surrogate carries the package identity, and Windows
         /// hands it to any child a packaged process creates inside the package's external
         /// location (the install root) regardless of the breakaway attribute, which is why the
-        /// extension launches the app through Explorer instead (prisc_shell_ext broker.rs).
+        /// extension launches the app through Explorer instead (prisc_platform::launch).
         /// Never throws.
         /// </summary>
         [SupportedOSPlatform("windows")]
@@ -281,7 +285,7 @@ namespace Prisc.UI
         }
 
         /// <summary>The version-named extension DLL shipped in <c>current\</c> next to the app
-        /// (e.g. <c>PriscShellExt_1.0.0.dll</c>). Its filename doubles as the install-root target
+        /// (e.g. <c>PriscShellExt_1.1.0.dll</c>). Its filename doubles as the install-root target
         /// name and matches the manifest's <c>com:Class Path</c>, both stamped by CI from the
         /// crate version.</summary>
         [SupportedOSPlatform("windows")]

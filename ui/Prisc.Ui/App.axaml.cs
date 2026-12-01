@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -10,6 +11,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Prisc.Config;
 using Prisc.Legacy;
@@ -103,6 +105,9 @@ namespace Prisc
                 // cache while Prisc is tray-only (see ScreenCacheSentinel).
                 ScreenCacheSentinel.Initialize();
 
+                // before Startup: on macOS, the files a cold launch was opened with can arrive early
+                SubscribeFileActivations();
+
                 Startup(desktop.Args ?? Array.Empty<string>());
             }
 
@@ -110,18 +115,24 @@ namespace Prisc
         }
 
         /// <summary>
-        /// Reconciles the "Upload with Prisc" shell entry — the Win11 sparse package, the only kind
-        /// Prisc registers — with the settings that decide whether it should exist (<see cref="SettingsRoot.ShouldRegisterExplorerContextMenu"/>: the checkbox on the
-        /// Uploads page, and uploads being on at all).
+        /// Keeps the shell extension (the Win11 sparse package) registered: it is part of an
+        /// installed Prisc, not a setting. It carries the "Upload with Prisc" and "Edit with Prisc"
+        /// verbs and the Open With associations, and its version tracks the app's, so this
+        /// re-registers it whenever the registered one is missing or older. Shells out to
+        /// PowerShell (seconds, not milliseconds), so it always runs off the UI thread; a no-op in
+        /// a dev or portable build (<see cref="SparsePackageManager.IsSupported"/>).
         /// </summary>
-        /// <remarks>Sync rather than TrySetEnabled, so a call that changes nothing (uploads switched
-        /// off while the entry was never registered) does no work; it shells out to PowerShell
-        /// (seconds, not milliseconds) and so always runs off the UI thread.</remarks>
-        private static void SyncExplorerContextMenu()
+        private static void SyncShellExtension()
         {
-            var enabled = SettingsRoot.Current.ShouldRegisterExplorerContextMenu;
-            _ = Task.Run(() => SparsePackageManager.Sync(enabled));
+            SyncShellExtFlags();
+            _ = Task.Run(() => SparsePackageManager.Sync(true));
         }
+
+        /// <summary>Which verbs the shell extension shows (<see cref="ShellExtFlags"/>): "Upload
+        /// with Prisc" while the Uploads page checkbox is on and uploads are
+        /// (<see cref="SettingsRoot.ShouldRegisterExplorerContextMenu"/>), "Edit with Prisc" while the
+        /// Image Editor page's is. Cheap registry writes, inline.</summary>
+        private static void SyncShellExtFlags() => ShellExtFlags.Sync(SettingsRoot.Current);
 
         /// <summary>Whether the command line asks for one of the hidden dev harnesses, each of
         /// which takes over startup ahead of the single-instance mutex.</summary>
@@ -241,7 +252,7 @@ namespace Prisc
                 // them with the OS once at startup, then follow whenever the user toggles a checkbox.
                 AutoStartManager.Sync(SettingsRoot.Current.General.RegisterAutoStart);
                 ClassicContextMenuCleanup.Run();
-                SyncExplorerContextMenu();
+                SyncShellExtension();
 
                 // warm the camera list so the first picker to open has one without waiting. Cheap
                 // now that enumeration is native (~60 ms), but it also covers the fallback path,
@@ -258,17 +269,24 @@ namespace Prisc
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterAutoStart))
                         AutoStartManager.TrySetEnabled(SettingsRoot.Current.General.RegisterAutoStart);
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterExplorerContextMenu))
-                        SyncExplorerContextMenu();
+                        SyncShellExtFlags();
                 };
 
-                // ...and turning uploads off has to take the shell entry out of Explorer with the
-                // rest of the upload surface, since the verb does nothing but start an upload
+                // ...and turning uploads off has to take the upload verb out of Explorer with the
+                // rest of the upload surface, since it does nothing but start an upload
                 // (SettingsRoot.ShouldRegisterExplorerContextMenu). Turning them back on restores
                 // it if the checkbox was still ticked.
                 SettingsRoot.Current.Uploads.PropertyChanged += (s, e) =>
                 {
                     if (e.PropertyName == nameof(SettingsUpload.Mode))
-                        SyncExplorerContextMenu();
+                        SyncShellExtFlags();
+                };
+
+                // "Edit with Prisc" (the Image Editor page) is the extension's other verb
+                SettingsRoot.Current.Editor.PropertyChanged += (s, e) =>
+                {
+                    if (e.PropertyName == nameof(SettingsEditor.RegisterExplorerEditVerb))
+                        SyncShellExtFlags();
                 };
 
                 SetupTrayIcon();
@@ -317,6 +335,11 @@ namespace Prisc
                     };
                 }
 
+                // macOS: Finder "Open With > Prisc" (CFBundleDocumentTypes) and files dropped on the
+                // Dock icon arrive as file activations; those that came before this point waited.
+                _fileActivationsReady = true;
+                FlushFileActivations();
+
                 // periodic update checks, and (opt-in) downloading + applying them while idle.
                 UpdateService.Default.Start();
 
@@ -332,7 +355,9 @@ namespace Prisc
                 // launch already carries its own work. Anything else is the user starting Prisc,
                 // and what that does is theirs to choose (SettingsGeneral.ShortcutClick) — the
                 // same choice as clicking the shortcut while Prisc is already running.
-                var startedForCliWork = CliArgs.ExtractUploadPaths(args).Length > 0;
+                // ...and so does an "Edit with Prisc" / Open With launch, whose window is the
+                // editor it opens (as does a macOS launch that came with files to open)
+                var startedForCliWork = CliArgs.Parse(args).HasWork || _fileActivationsSeen;
 
                 if (!Program.IsAutoStarted && !startedForCliWork)
                 {
@@ -454,7 +479,13 @@ namespace Prisc
         private async Task SetupMutex(string[] args)
         {
             _processor = new MutexArgsForwarder();
-            _processor.ArgsReceived += (s, e) => Dispatcher.UIThread.Post(() => OnFilesReceived(e.Args));
+            _processor.ArgsReceived += (s, e) => Dispatcher.UIThread.Post(() =>
+            {
+                if (e.Command == CliCommandKind.Edit)
+                    OnEditFilesReceived(e.Args);
+                else
+                    OnFilesReceived(e.Args);
+            });
             _processor.ShowMainWindowRequested += (s, e) => Dispatcher.UIThread.Post(OnShortcutLaunchedWhileRunning);
 
             try
@@ -1116,6 +1147,55 @@ namespace Prisc
             }
 
             await UploadManager.UploadSeveralFiles(filePaths);
+        }
+
+        /// <summary>"Edit with Prisc" / Open With (and the <c>edit</c> command line): opens each
+        /// image in the image editor (see <see cref="EditorFileOpener"/>).</summary>
+        private static void OnEditFilesReceived(string[] filePaths)
+        {
+            Debug.WriteLine("Files to edit received: " + String.Join(", ", filePaths));
+            _ = EditorFileOpener.OpenFilesAsync(filePaths);
+        }
+
+        // macOS file activations (Open With, a drop on the Dock icon). Avalonia raises them as soon
+        // as AppKit hands them over, which on a cold start can be before Startup has loaded the
+        // settings or the sessions, so they wait here until it has.
+        private readonly List<string> _pendingFileActivations = new();
+        private bool _fileActivationsReady;
+        private bool _fileActivationsSeen;
+
+        private void SubscribeFileActivations()
+        {
+            if (this.TryGetFeature<IActivatableLifetime>() is not { } activatable)
+                return;
+
+            activatable.Activated += (s, e) =>
+            {
+                if (e is not FileActivatedEventArgs files)
+                    return;
+
+                var paths = files.Files?.Select(f => f.TryGetLocalPath()).Where(p => !String.IsNullOrEmpty(p)).ToArray()
+                            ?? Array.Empty<string>();
+                if (paths.Length == 0)
+                    return;
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _fileActivationsSeen = true;
+                    _pendingFileActivations.AddRange(paths);
+                    FlushFileActivations();
+                });
+            };
+        }
+
+        private void FlushFileActivations()
+        {
+            if (!_fileActivationsReady || _pendingFileActivations.Count == 0)
+                return;
+
+            var paths = _pendingFileActivations.ToArray();
+            _pendingFileActivations.Clear();
+            OnEditFilesReceived(paths);
         }
 
         private async void UploadFilePrompt()

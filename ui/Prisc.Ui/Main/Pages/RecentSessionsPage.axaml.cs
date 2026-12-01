@@ -783,7 +783,22 @@ namespace Prisc.UI
             // the one file the entry owns that deleting its session directory would leave behind
             // (a recording saved to the user's output folder, a GIF, a render). Null when the entry
             // keeps everything with itself, which is the only case with nothing to choose between.
-            var external = GetExternalContentPath(session);
+            var external = GetExternalContentPath(session, out var userFile);
+
+            // a render over a file that was already there (the user's own clip) points the entry at
+            // the user's file: removing the entry is all there is to offer
+            if (external == null && userFile != null)
+            {
+                if (await NiceDialog.ShowDialogAsync(this, NiceDialogIcon.Warning,
+                        $"Only the entry is removed from Recents. The {DescribeExternalFile(session, userFile)} it "
+                        + $"points to is yours and is kept: {userFile}",
+                        $"Remove this {noun}?", "Remove from Recents", "Cancel"))
+                {
+                    SessionManager.Current.DeleteSession(session);
+                }
+
+                return;
+            }
 
             if (external == null)
             {
@@ -798,6 +813,12 @@ namespace Prisc.UI
                     content = "Its video file is stored with the entry and will be deleted too. This cannot be undone.";
                 else
                     content = $"This {noun} is stored with the entry. Deleting it cannot be undone.";
+
+                // a file the editor saved (or rendered) the entry to is the user's, not the entry's:
+                // deleting the entry leaves it alone, which the "stored with the entry" above hides
+                var saved = GetSavedFilePath(session);
+                if (saved != null)
+                    content += $" The file it was {(session.IsProject ? "rendered" : "saved")} to is kept: {saved}";
 
                 if (await NiceDialog.ShowDialogAsync(this, NiceDialogIcon.Warning, content,
                         $"Delete this {noun}?", "Delete", "Cancel"))
@@ -857,24 +878,40 @@ namespace Prisc.UI
         /// The file this entry owns that does <i>not</i> live in its session directory, and so
         /// would survive the session being deleted. Null when there is none — a project (whose
         /// media is inseparable from it), a capture, an upload — and null when the file has since
-        /// gone missing, because then there is nothing left to offer to delete.
+        /// gone missing, because then there is nothing left to offer to delete. Only a file Prisc
+        /// itself made counts: one that is the user's (<see cref="SaveDestinations.IsUserFile"/>:
+        /// a render over a file already there, or a file a session was opened from) is returned
+        /// in <paramref name="userFile"/> instead, never offered for deletion.
         /// </summary>
-        private static string GetExternalContentPath(SessionInfo session)
+        private static string GetExternalContentPath(SessionInfo session, out string userFile)
         {
+            userFile = null;
             if (session.IsProject)
                 return null;
 
             // the recording/GIF/render first, then the image: a video entry's PreviewImgPath is
             // only its poster frame, which lives in the session directory either way.
-            foreach (var path in new[] { session.VideoPath, session.PreviewImgPath })
+            var candidates = new[] { session.VideoPath, session.PreviewImgPath };
+            for (var i = 0; i < candidates.Length; i++)
             {
+                var path = candidates[i];
                 if (String.IsNullOrEmpty(path) || session.IsInsideSessionDirectory(path))
                     continue;
 
                 try
                 {
-                    if (File.Exists(path))
-                        return path;
+                    if (!File.Exists(path))
+                        continue;
+
+                    var replaced = i == 0 && session.VideoReplacedUserFile;
+                    var opened = SessionManager.Current.Sessions.ToArray().Select(s => s.InitialFilePath);
+                    if (SaveDestinations.IsUserFile(path, replaced, opened))
+                    {
+                        userFile ??= path;
+                        continue;
+                    }
+
+                    return path;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -883,6 +920,25 @@ namespace Prisc.UI
             }
 
             return null;
+        }
+
+        /// <summary>The file the editor last saved or rendered this entry to
+        /// (<see cref="SessionInfo.SaveDestination"/>) when it is still there outside the entry.
+        /// Deleting the entry never deletes it.</summary>
+        private static string GetSavedFilePath(SessionInfo session)
+        {
+            var path = session.SaveDestination;
+            if (String.IsNullOrEmpty(path) || session.IsInsideSessionDirectory(path))
+                return null;
+
+            try
+            {
+                return File.Exists(path) ? path : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
 
         /// <summary>What the confirmation calls the file kept outside the entry.</summary>

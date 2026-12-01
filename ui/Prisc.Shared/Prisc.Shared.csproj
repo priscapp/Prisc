@@ -29,5 +29,9 @@
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0" />
+    <!-- The image editor's save/copy encoder (Imaging/ImageSaveEncoder.cs). Pinned (via
+         Directory.Build.props) to the exact version Avalonia resolves, like Prisc.VideoSDK's, so
+         the app still loads one native Skia; Prisc.Ui's VerifySkiaSharpMatchesAvalonia enforces it. -->
+    <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />
   </ItemGroup>
 </Project>

@@ -3,7 +3,8 @@
 <plist version="1.0">
   <dict>
     <!-- Identity keys mirror what vpk generates by default (verified against a shipped
-         app bundle) — the additions are the commented keys below (LSUIElement, NSServices)
+         app bundle) — the additions are the commented keys below (LSUIElement, NSServices,
+         CFBundleDocumentTypes)
          and the *UsageDescription strings. TCC KILLS a
          bundled process that touches the mic or a system-audio tap without them.
          {{VERSION}} / {{SHORT_VERSION}} are substituted by release.yml before vpk pack. -->
@@ -58,6 +59,66 @@
         <key>NSSendFileTypes</key>
         <array>
           <string>public.item</string>
+        </array>
+      </dict>
+    </array>
+    <!-- Finder "Open With > Prisc" (and a file dropped on the Dock icon): the same split as the
+         Windows associations, stills for the image editor and videos (GIF included) for the video
+         editor. Rank Alternate: Prisc is listed, never made the default. The files reach App's
+         file-activation handler (IActivatableLifetime, ActivationKind.File), which routes them like
+         `Prisc.Ui edit "path"` (EditorFileOpener). The extension lists back up the UTIs that macOS
+         does not declare itself (WebM, Matroska). -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeName</key>
+        <string>Image</string>
+        <key>CFBundleTypeRole</key>
+        <string>Editor</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>public.png</string>
+          <string>public.jpeg</string>
+          <string>org.webmproject.webp</string>
+          <string>com.microsoft.bmp</string>
+        </array>
+        <key>CFBundleTypeExtensions</key>
+        <array>
+          <string>png</string>
+          <string>jpg</string>
+          <string>jpeg</string>
+          <string>webp</string>
+          <string>bmp</string>
+        </array>
+      </dict>
+      <dict>
+        <key>CFBundleTypeName</key>
+        <string>Video</string>
+        <key>CFBundleTypeRole</key>
+        <string>Editor</string>
+        <key>LSHandlerRank</key>
+        <string>Alternate</string>
+        <key>LSItemContentTypes</key>
+        <array>
+          <string>public.mpeg-4</string>
+          <string>com.apple.m4v-video</string>
+          <string>com.apple.quicktime-movie</string>
+          <string>org.webmproject.webm</string>
+          <string>org.matroska.mkv</string>
+          <string>public.avi</string>
+          <string>com.compuserve.gif</string>
+        </array>
+        <key>CFBundleTypeExtensions</key>
+        <array>
+          <string>mp4</string>
+          <string>m4v</string>
+          <string>mov</string>
+          <string>webm</string>
+          <string>mkv</string>
+          <string>avi</string>
+          <string>gif</string>
         </array>
       </dict>
     </array>

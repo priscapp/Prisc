@@ -84,6 +84,47 @@ public static class ClipboardImpl
         }
     }
 
+    /// <summary>
+    /// The image editor's Copy through a save preset: <paramref name="pngBytes"/> (the preset's
+    /// result, re-encoded as PNG so every app can paste it) as the image, Prisc's own graphics
+    /// (<paramref name="canvasData"/>) so pasting back into an editor keeps the layers, and, when
+    /// <paramref name="filePath"/> is given, the preset's encoded file itself as a file-drop entry —
+    /// what Explorer, Finder, Discord and Slack paste, so they get the compressed file rather than
+    /// a fresh PNG of the pixels. One clipboard write, so every format describes the same copy.
+    /// </summary>
+    /// <param name="clipboard">The clipboard of a live top-level; unused on Windows.</param>
+    /// <param name="storage">Resolves <paramref name="filePath"/> off Windows; unused on Windows.</param>
+    public static async Task SetClipboardCanvasData(IClipboard clipboard, IStorageProvider storage, byte[] pngBytes,
+        byte[] canvasData, string filePath)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 1)) {
+            using var handle = await ClipboardGdi.OpenAsync().ConfigureAwait(false);
+            using var ms = new MemoryStream(pngBytes);
+            using var gdi = new Bitmap(ms);
+            handle.SetImage(gdi);
+            handle.SetFormat(canvasFormat, canvasData);
+            if (!String.IsNullOrEmpty(filePath))
+                handle.SetFileDropList(new[] { filePath });
+            return;
+        }
+
+        if (clipboard == null)
+            return;
+
+        var item = new DataTransferItem();
+        item.Set(pngDataFormat, pngBytes);
+        item.Set(canvasDataFormat, canvasData);
+        if (!String.IsNullOrEmpty(filePath) && storage != null) {
+            var file = await storage.TryGetFileFromPathAsync(filePath).ConfigureAwait(false);
+            if (file != null)
+                item.SetFile(file);
+        }
+
+        using var data = new DataTransfer();
+        data.Add(item);
+        await clipboard.SetDataAsync(data).ConfigureAwait(false);
+    }
+
     public static async Task<(AvaBitmap bitmap, byte[] canvasData)> GetClipboardCanvasData(IClipboard clipboard)
     {
         if (OperatingSystem.IsWindowsVersionAtLeast(6, 1)) {

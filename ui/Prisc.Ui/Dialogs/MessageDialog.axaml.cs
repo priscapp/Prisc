@@ -74,8 +74,14 @@ namespace Prisc.UI.Dialogs
 
             if (!string.IsNullOrWhiteSpace(altTxt))
             {
-                // three labelled buttons do not fit the default width; only this shape widens.
-                Width = 500;
+                // three labelled buttons do not fit the default width; only this shape widens: to
+                // 500, or as far as its buttons need when their labels are long (a fixed 500 cut the
+                // last one off). The text keeps wrapping where it would at 500 — the margins and the
+                // icon beside it take the rest — so it never stretches into one long line.
+                Width = double.NaN;
+                SizeToContent = SizeToContent.WidthAndHeight;
+                MinWidth = 500;
+                TextColumn.MaxWidth = 500 - 32 - (IconHost.IsVisible ? 44 : 0);
                 AltButton.Content = altTxt;
                 AltButton.IsVisible = true;
                 AltButton.Click += (_, _) => CloseWithResult(MessageDialogChoice.Alternate);

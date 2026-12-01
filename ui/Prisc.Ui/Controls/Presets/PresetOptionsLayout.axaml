@@ -1,0 +1,117 @@
+<UserControl
+    x:Class="Prisc.UI.Controls.Presets.PresetOptionsLayout"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--  The body of both editors' options dialogs (render video, save image), behind their preset
+          menus' "More options…": the editor's own fields on top, the "Save to" path with Browse,
+          whatever the editor adds after it, then "Save these settings as a new preset" and its
+          name, over the button strip. Every row's label sits in the same 96px column, the
+          editor's fields included (they are built with that label width).  -->
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Prisc.Ui/Assets/OptionsDialogStyles.axaml" />
+    </UserControl.Styles>
+
+    <DockPanel LastChildFill="True">
+
+        <!--  button strip, on the same fill as the resolution dialog's  -->
+        <Border Background="{DynamicResource SemiColorFill0}" DockPanel.Dock="Bottom">
+            <Grid Margin="16,10" ColumnDefinitions="*,Auto">
+                <TextBlock
+                    x:Name="metaText"
+                    Grid.Column="0"
+                    Margin="0,0,12,0"
+                    VerticalAlignment="Center"
+                    Classes="hint"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="NoWrap" />
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button
+                        x:Name="primaryButton"
+                        MinWidth="80"
+                        HorizontalContentAlignment="Center"
+                        Classes="Primary"
+                        IsDefault="True"
+                        Theme="{StaticResource SolidButton}" />
+                    <Button
+                        x:Name="cancelButton"
+                        MinWidth="80"
+                        HorizontalContentAlignment="Center"
+                        Content="Cancel"
+                        IsCancel="True" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Margin="16,18,16,16" ColumnDefinitions="96,*">
+            <!--  the editor's fields · save to · the editor's after-fields · preset  -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <ContentControl
+                x:Name="fieldsHost"
+                Grid.Row="0"
+                Grid.ColumnSpan="2" />
+
+            <!--  Save to: the full path, pre-filled  -->
+            <!--  +7: level with the text inside the path box  -->
+            <TextBlock
+                Grid.Row="1"
+                Grid.Column="0"
+                Margin="0,21,12,0"
+                Classes="rowLabel"
+                Text="Save to" />
+            <Grid
+                Grid.Row="1"
+                Grid.Column="1"
+                Margin="0,14,0,0"
+                ColumnDefinitions="*,Auto">
+                <TextBox
+                    x:Name="pathBox"
+                    Grid.Column="0"
+                    VerticalAlignment="Center" />
+                <Button
+                    x:Name="browseButton"
+                    Grid.Column="1"
+                    MinWidth="84"
+                    Margin="8,0,0,0"
+                    HorizontalContentAlignment="Center"
+                    Content="Browse…" />
+            </Grid>
+
+            <ContentControl
+                x:Name="afterFieldsHost"
+                Grid.Row="2"
+                Grid.ColumnSpan="2" />
+
+            <!--  Preset: saves every row but "Save to" as a row of the editor's preset menu  -->
+            <TextBlock
+                Grid.Row="3"
+                Grid.Column="0"
+                Margin="0,16,12,0"
+                Classes="rowLabel"
+                Text="Preset" />
+            <StackPanel
+                Grid.Row="3"
+                Grid.Column="1"
+                Margin="0,16,0,0"
+                Spacing="6">
+                <CheckBox x:Name="savePresetCheck" />
+                <TextBox
+                    x:Name="presetNameBox"
+                    IsVisible="False"
+                    MaxLength="60"
+                    PlaceholderText="Preset name" />
+            </StackPanel>
+        </Grid>
+
+    </DockPanel>
+
+</UserControl>

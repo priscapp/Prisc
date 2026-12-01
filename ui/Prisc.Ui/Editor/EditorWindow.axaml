@@ -7,6 +7,7 @@
     xmlns:conv="clr-namespace:Prisc.UI.Converters"
     xmlns:draw="clr-namespace:Prisc.Drawing;assembly=Prisc.Drawing"
     xmlns:local="clr-namespace:Prisc.UI"
+    xmlns:presets="clr-namespace:Prisc.UI.Controls.Presets"
     xmlns:tray="clr-namespace:Prisc.UI.Controls.Tray"
     xmlns:util="clr-namespace:Prisc.Util"
     DragDrop.AllowDrop="True"
@@ -226,7 +227,40 @@
                 <Setter Property="BorderThickness" Value="1,1,0,0" />
             </Style>
 
+            <!--  Save is a labeled accent button, so it takes the bar's height and radius but not
+                  its square footprint, and white ink on the accent. After the bar rules above on
+                  purpose: the last matching style wins, and this restates what they set. Split, the
+                  two halves meet square.  -->
+            <Style Selector="Grid.modern controls|ToolButton#btnSave">
+                <Setter Property="Width" Value="NaN" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="Margin" Value="6,0,0,0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Foreground" Value="White" />
+            </Style>
+            <Style Selector="Grid.modern controls|ToolButton#btnSave.split">
+                <Setter Property="Padding" Value="14,0,12,0" />
+                <Setter Property="CornerRadius" Value="8,0,0,8" />
+            </Style>
+            <Style Selector="Grid.modern controls|ToolButton#btnSaveMenu">
+                <Setter Property="Width" Value="26" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="CornerRadius" Value="0,8,8,0" />
+                <Setter Property="Foreground" Value="White" />
+            </Style>
+
             <!--  ===== Compact chrome ===== (the legacy look; every value is the original)  -->
+
+            <!--  square and flush with the window's right edge, like the video editor's Render  -->
+            <Style Selector="Grid.compact controls|ToolButton#btnSave">
+                <Setter Property="Margin" Value="6,0,0,0" />
+            </Style>
+            <Style Selector="Grid.compact controls|ToolButton#btnSaveMenu">
+                <Setter Property="Margin" Value="0" />
+            </Style>
 
             <Style Selector="Grid.compact controls|DockAndWrapPanel#ToolBar">
                 <Setter Property="ItemWidth" Value="30" />
@@ -412,19 +446,16 @@
                 IconPath="{StaticResource IconUpload}"
                 ToolTip.Tip="Upload&#10;Right-click to choose upload destination." />
 
+            <!--  Copy runs the Copy preset (Settings > Image Editor > Saving), so its tooltip
+                  names it (SyncCopyTip) and its ring shows while a size-limited preset is still
+                  encoding.  -->
             <controls:ToolButton
+                x:Name="btnCopy"
                 Classes="wide"
                 controls:DockAndWrapPanel.DockToEnd="True"
                 Command="{Binding CommandCopy}"
                 IconPath="{StaticResource IconCopySmall}"
                 ToolTip.Tip="Copy" />
-
-            <controls:ToolButton
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                Command="{Binding CommandSave}"
-                IconPath="{StaticResource IconSaveSmall}"
-                ToolTip.Tip="Save" />
 
             <Rectangle
                 Width="1"
@@ -450,6 +481,38 @@
                 IconPath="{StaticResource IconPinned}"
                 IsChecked="{Binding Topmost, Mode=TwoWay}"
                 ToolTip.Tip="Always on top" />
+
+            <!--  Save is the window's primary action: a labeled accent button at the end of the
+                  bar, like the video editor's Render. Until the image has a file to save to it reads
+                  "Save As" and opens the save preset menu (saveMenu); once it has one it splits:
+                  the main half saves there silently, and the chevron opens the same menu, where a
+                  preset is Save As with that preset. Right-click opens the menu either way. The two
+                  halves share one docked cell so a narrow window wraps them together. The ring
+                  replaces the icon while a save is encoding (SaveCoreAsync).  -->
+            <!--  Margin 0 here beats the bar's grouping-StackPanel margin (a local value wins), and
+                  as a StackPanel the halves still get the bar's tip placement (tipBridge).  -->
+            <StackPanel
+                x:Name="saveSplit"
+                Margin="0"
+                controls:DockAndWrapPanel.DockToEnd="True"
+                Orientation="Horizontal">
+                <controls:ToolButton
+                    x:Name="btnSave"
+                    AutomationProperties.Name="Save As"
+                    Command="{Binding CommandSave}"
+                    Content="Save As"
+                    IconPath="{StaticResource IconSaveSmall}"
+                    Theme="{StaticResource AccentActionButtonTheme}" />
+
+                <controls:ToolButton
+                    x:Name="btnSaveMenu"
+                    AutomationProperties.Name="Save As options"
+                    Click="saveMenu_Click"
+                    IconPath="{StaticResource IconChevronDown}"
+                    IsVisible="False"
+                    Theme="{StaticResource AccentActionMenuButtonTheme}"
+                    ToolTip.Tip="Save As with a preset, or with more options" />
+            </StackPanel>
 
         </controls:DockAndWrapPanel>
 
@@ -826,6 +889,11 @@
 
         <!--  The shared rename flyout (Controls/RenameSessionPopup), opened from btnRename.  -->
         <controls:RenameSessionPopup x:Name="renamePopup" />
+
+        <!--  Save's preset menu (Controls/Presets/PresetMenu, the video editor's Render menu too):
+              the built-in save presets, the user's own, then "More options…". Opened from Save,
+              its chevron, a right-click on it, Ctrl+S without a destination and Ctrl+Shift+S.  -->
+        <presets:PresetMenu x:Name="saveMenu" MenuWidth="260" />
 
     </Grid>
 </local:SystemThemedWindow>

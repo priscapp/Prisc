@@ -407,6 +407,29 @@ namespace Prisc.VideoSDK.Tests
             Assert.True(Clip(state, ClipC).GetProperty("selected").GetBoolean());
         }
 
+        [Fact]
+        public void State_reports_the_render_menu_only_when_given_one()
+        {
+            Assert.False(BuildState().TryGetProperty("renderMenu", out _));
+
+            var menu = new DumpMenu(true, new[] { "Share", "Best quality", "Small file", "Mine", "More options…" },
+                "builtin-best", false);
+            var state = JsonDocument.Parse(EditorStateFormat.Build(TwoRowProject(), Array.Empty<Guid>(),
+                View() with { RenderMenu = menu })).RootElement.GetProperty("renderMenu");
+
+            Assert.True(state.GetProperty("open").GetBoolean());
+            Assert.Equal(menu.Rows, state.GetProperty("rows").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal("builtin-best", state.GetProperty("checkedId").GetString());
+            Assert.False(state.GetProperty("checkMore").GetBoolean());
+
+            // the check on "More options…": no preset key
+            state = JsonDocument.Parse(EditorStateFormat.Build(TwoRowProject(), Array.Empty<Guid>(),
+                View() with { RenderMenu = menu with { Open = false, CheckedId = null, CheckMore = true } })).RootElement.GetProperty("renderMenu");
+            Assert.False(state.GetProperty("open").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, state.GetProperty("checkedId").ValueKind);
+            Assert.True(state.GetProperty("checkMore").GetBoolean());
+        }
+
         // ---------------------------------------------------------------------------- state file
 
         private static string TempPath() => Path.Combine(Path.GetTempPath(), $"prisc-state-{Guid.NewGuid():N}.json");

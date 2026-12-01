@@ -966,6 +966,35 @@ namespace Prisc.Interop
         internal static extern int prisc_process_package_full_name_windows(PriscString* out_name);
 
         /// <summary>
+        ///  Windows: starts the UTF-8 absolute path `exe` with `arg_count` arguments, without this
+        ///  process's package identity: explorer.exe runs the CreateProcess
+        ///  (`IShellDispatch2::ShellExecute` on the desktop's shell view, `prisc_platform::launch`), so the
+        ///  child comes up as it does from a shortcut. A process this one creates from inside the sparse
+        ///  package's external location (the install root) would inherit the identity whatever flags it
+        ///  passed. The working directory is `exe`'s directory. Returns once Explorer has accepted the
+        ///  request; there is no handle to the child.
+        ///
+        ///  `args` holds the arguments as UTF-8, separated by single NUL bytes (none trailing), each one
+        ///  exactly as the child's argv will see it: they are quoted here by CommandLineToArgvW rules. With
+        ///  `arg_count` 0, `args` must be empty; an empty argument is an empty field between separators.
+        ///
+        ///  `*out_reached` (written only when the arguments are valid): 0 when Explorer could not be
+        ///  reached (not running or restarting, another user, off Windows), so nothing was launched and
+        ///  the caller may carry on another way; 1 once Explorer was asked, so on a failure the error may
+        ///  have come back after Explorer had already created the process.
+        ///
+        ///  Status: `PRISC_OK` (launched); `PRISC_E_INVALID_ARG` for a null pointer with a length, a null
+        ///  output, text that is not UTF-8, an empty or relative `exe`, a NUL in `exe`, or a field count
+        ///  that is not `arg_count`; `PRISC_E_OS` with the HRESULT when Explorer could not be reached or
+        ///  reported a failure (`*out_reached` tells which); `PRISC_E_UNSUPPORTED` off Windows (there is no
+        ///  package identity to shed).
+        ///
+        ///  Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_process_launch_unpackaged_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_process_launch_unpackaged_windows(byte* exe, nuint exe_len, byte* args, nuint args_len, uint arg_count, byte* out_reached);
+
+        /// <summary>
         ///  Every screen, written into `out` up to `capacity` entries; `out_count` always receives the full
         ///  count (`capacity` 0 with a null `out` is a sizing probe, README B7). An empty desktop is
         ///  `PRISC_OK` with a count of 0.

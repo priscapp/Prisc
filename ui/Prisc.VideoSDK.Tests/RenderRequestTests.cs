@@ -77,16 +77,27 @@ namespace Prisc.VideoSDK.Tests
         }
 
         [Fact]
-        public void Dialog_values_map_back_to_the_row_the_flyout_should_check()
+        public void Dialog_values_map_back_to_the_row_the_menu_should_check()
         {
-            Assert.Equal(RenderPreset.Share, RenderPresets.Match(23, 1080, 60));
-            Assert.Equal(RenderPreset.BestQuality, RenderPresets.Match(18, 0, 0));
-            Assert.Equal(RenderPreset.SmallFile, RenderPresets.Match(29, 720, 30));
+            // what the video editor does after a dialog render that saved no preset: the values,
+            // with the standing encoder and after-render choices the dialog has just written, are
+            // matched against every preset (MoreKey when none)
+            var kind = new RenderPresetKind(new SettingsVideoEditor());
+            string Check(int crf, int maxHeight, int maxFps)
+            {
+                var match = Prisc.Config.Presets.CustomPresets.MatchValues(kind,
+                    RenderPresets.ToUserPreset(new RenderRequest { Crf = crf, MaxHeight = maxHeight, MaxFps = maxFps }));
+                return match == null ? Prisc.Config.Presets.CustomPresets.MoreKey : kind.IdOf(match);
+            }
+
+            Assert.Equal(RenderPresets.ShareKey, Check(23, 1080, 60));
+            Assert.Equal(RenderPresets.BestQualityKey, Check(18, 0, 0));
+            Assert.Equal(RenderPresets.SmallFileKey, Check(29, 720, 30));
             // the same quality with a different cap is not that preset any more
-            Assert.Equal(RenderPreset.Custom, RenderPresets.Match(29, 0, 30));
-            Assert.Equal(RenderPreset.Custom, RenderPresets.Match(20, 1080, 0));
-            Assert.Equal(RenderPreset.Custom, RenderPresets.Match(23, 1080, 30));
-            Assert.Equal(RenderPreset.Custom, RenderPresets.Match(23, 0, 60));
+            Assert.Equal(Prisc.Config.Presets.CustomPresets.MoreKey, Check(29, 0, 30));
+            Assert.Equal(Prisc.Config.Presets.CustomPresets.MoreKey, Check(20, 1080, 0));
+            Assert.Equal(Prisc.Config.Presets.CustomPresets.MoreKey, Check(23, 1080, 30));
+            Assert.Equal(Prisc.Config.Presets.CustomPresets.MoreKey, Check(23, 0, 60));
         }
 
         [Theory]

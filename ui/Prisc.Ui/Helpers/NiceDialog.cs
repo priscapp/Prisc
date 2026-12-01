@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -189,7 +190,24 @@ namespace Prisc.UI.Helpers
             return null;
         }
 
-        public static async Task<string> ShowSaveImageDialog(Visual parent, Bitmap bitmap, string directory, string filePattern)
+        /// <summary>A save format as a picker file type ("PNG image", *.png).</summary>
+        public static FilePickerFileType ImageFileType(ImageSaveFormat format) => new(ImageSaveFormats.FileTypeLabel(format))
+        {
+            Patterns = ImageSaveFormats.Extensions(format).Select(e => "*." + e).ToArray(),
+            MimeTypes = new[] { ImageSaveFormats.MimeType(format) },
+            AppleUniformTypeIdentifiers = new[] { ImageSaveFormats.AppleUniformTypeIdentifier(format) },
+        };
+
+        /// <summary>
+        /// The image editor's save dialog for one preset: <paramref name="format"/> is its only file
+        /// type, and it opens in <paramref name="directory"/> with <paramref name="fileName"/> (no
+        /// extension) filled in. The OS asks before replacing the file the user picked; the returned
+        /// path always carries the format's extension, and when a name typed with another one is
+        /// renamed, a file already there under the new name is confirmed too (the OS having only
+        /// asked about the name it saw). Writes nothing; null when cancelled.
+        /// </summary>
+        public static async Task<string> ShowSaveImageDialog(Visual parent, ImageSaveFormat format, string title,
+            string directory, string fileName)
         {
             using var storage = GetOrCreateWindowStorage(parent);
             var provider = storage.Provider;
@@ -197,55 +215,32 @@ namespace Prisc.UI.Helpers
             if (String.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 directory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
-            filePattern ??= SettingsCapture.DefaultFilenamePattern;
-            filePattern = Path.GetFileNameWithoutExtension(filePattern);
-
-            string fileName;
-            try
-            {
-                fileName = PathConstants.GetFreePatternFileName(directory, filePattern);
-            }
-            catch
-            {
-                fileName = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-            }
-
+            var type = ImageFileType(format);
             var options = new FilePickerSaveOptions
             {
-                Title = "Save Image",
+                Title = String.IsNullOrWhiteSpace(title) ? "Save Image" : title,
                 SuggestedFileName = fileName,
-                DefaultExtension = "png",
+                DefaultExtension = ImageSaveFormats.Extension(format),
                 ShowOverwritePrompt = true,
-                // Avalonia's Bitmap encoder writes PNG only, so PNG is the single offered type
-                // (the WPF build offered jpeg/bmp/etc via its own encoders).
-                FileTypeChoices = new[] { FilePickerFileTypes.ImagePng },
+                FileTypeChoices = new[] { type },
+                SuggestedFileType = type,
             };
 
             if (Directory.Exists(directory))
                 options.SuggestedStartLocation = await provider.TryGetFolderFromPathAsync(directory);
 
             var picked = await provider.SaveFilePickerAsync(options);
-            if (picked == null)
+            var file = picked?.TryGetLocalPath();
+            if (String.IsNullOrEmpty(file))
                 return null; // canceled
 
-            var file = picked.TryGetLocalPath();
-            if (String.IsNullOrEmpty(file))
+            var path = ImageSaveFormats.WithExtension(file, format);
+            if (!String.Equals(path, file, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
+                && !await ShowYesNoPromptAsync(parent, NiceDialogIcon.Warning,
+                    $"{Path.GetFileName(path)} already exists. Do you want to replace it?", "Confirm Save As"))
                 return null;
 
-            try
-            {
-                // ShowOverwritePrompt is true so the user will have already been asked if they
-                // are happy to overwrite this file.
-                bitmap.Save(file, PngBitmapEncoderOptions.Default);
-            }
-            catch (Exception e)
-            {
-                await ShowNoticeAsync(parent, NiceDialogIcon.Error, e.Message);
-                SentryConfig.CaptureHandled(e, "dialog.file-browser");
-                return null;
-            }
-
-            return file;
+            return path;
         }
 
         /// <summary>The visible window <paramref name="parent"/> is in, or null: a window dialog without

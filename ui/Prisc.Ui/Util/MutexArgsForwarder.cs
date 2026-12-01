@@ -13,10 +13,16 @@ namespace Prisc.Util
 {
     public class CommandLineEventArgs : EventArgs
     {
+        /// <summary>What the batched launches asked for; never mixed — uploads and edits arrive
+        /// as separate events.</summary>
+        public CliCommandKind Command { get; }
+
+        /// <summary>The paths, from every launch in the batch.</summary>
         public string[] Args { get; }
 
-        public CommandLineEventArgs(string[] args)
+        public CommandLineEventArgs(CliCommandKind command, string[] args)
         {
+            Command = command;
             Args = args;
         }
     }
@@ -35,7 +41,10 @@ namespace Prisc.Util
 
         private bool _ready;
         private bool _showPending;
-        private List<string> _batch;
+        // one batch per command: an "edit" launch must never be folded into an upload, or the
+        // other way round, however close together they arrive
+        private readonly List<string> _uploadBatch = new List<string>();
+        private readonly List<string> _editBatch = new List<string>();
         private System.Timers.Timer _notifyTimer;
         private Mutex _mutex;
         private Thread _hostThread;
@@ -44,7 +53,6 @@ namespace Prisc.Util
         public MutexArgsForwarder()
         {
             _ready = false;
-            _batch = new List<string>();
             _notifyTimer = new System.Timers.Timer();
             _notifyTimer.Interval = 1000;
             _notifyTimer.Elapsed += OnCommandLineBatchTimerTick;
@@ -127,7 +135,13 @@ namespace Prisc.Util
                 _showPending = true;
         }
 
-        private async Task SendArgsToRemote(string[] args)
+        private Task SendArgsToRemote(string[] args) => SendArgsToRunningInstanceAsync(args);
+
+        /// <summary>Hands <paramref name="args"/> to the Prisc instance that owns the
+        /// single-instance mutex, over its pipe. Throws <see cref="TimeoutException"/> when that
+        /// instance does not take them within 5 s. Also used before startup by
+        /// <see cref="PackagedLaunch"/>, which has no forwarder of its own.</summary>
+        internal static async Task SendArgsToRunningInstanceAsync(string[] args)
         {
             var req = new SendArgsRequestModel(Process.GetCurrentProcess().Id, args);
             var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(req, PriscUiJsonContext.Default.SendArgsRequestModel));
@@ -251,12 +265,22 @@ namespace Prisc.Util
             // we can turn this off now and process any collected files. timer will be started again if we recieve additional cli args
             _notifyTimer.Enabled = false;
 
-            if (_batch.Count > 0)
+            Flush(CliCommandKind.Upload, _uploadBatch);
+            Flush(CliCommandKind.Edit, _editBatch);
+        }
+
+        private void Flush(CliCommandKind command, List<string> batch)
+        {
+            string[] args;
+            lock (batch)
             {
-                var args = _batch.ToArray();
-                _batch.Clear();
-                ArgsReceived?.Invoke(this, new CommandLineEventArgs(args));
+                if (batch.Count == 0)
+                    return;
+                args = batch.ToArray();
+                batch.Clear();
             }
+
+            ArgsReceived?.Invoke(this, new CommandLineEventArgs(command, args));
         }
 
         private void ProcessArgs(int pid, string[] args, bool remote)
@@ -270,12 +294,30 @@ namespace Prisc.Util
                 return;
             }
 
+            // each launch's command word is stripped here, per message — chunked launches
+            // (the shell extension splits huge selections) merge into one flat path batch per
+            // command, which is what lets "edit" count the whole selection before it opens anything
+            var command = CliArgs.Parse(args);
+            var batch = command.Kind switch
+            {
+                CliCommandKind.Upload => _uploadBatch,
+                CliCommandKind.Edit => _editBatch,
+                _ => null,
+            };
+
+            if (batch == null)
+            {
+                // a bare command word: nothing to do, but a second launch still meant "show me Prisc"
+                if (remote)
+                    RequestShowMainWindow();
+                return;
+            }
+
+            // restarted below: the batch closes a second after the last launch of a burst
             _notifyTimer.Enabled = false;
 
-            // each launch's command word is stripped here, per message — chunked launches
-            // (the shell extension splits huge selections) merge into one flat path batch
-            foreach (var f in CliArgs.ExtractUploadPaths(args))
-                _batch.Add(f);
+            lock (batch)
+                batch.AddRange(command.Paths);
 
             if (_ready)
                 _notifyTimer.Enabled = true;

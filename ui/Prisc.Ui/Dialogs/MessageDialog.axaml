@@ -68,7 +68,7 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
             </Border>
-            <StackPanel Spacing="8" VerticalAlignment="Center">
+            <StackPanel x:Name="TextColumn" Spacing="8" VerticalAlignment="Center">
                 <TextBlock x:Name="MainInstructionText"
                            Classes="H6"
                            TextWrapping="Wrap"

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Sparse (external-content) MSIX manifest for the Windows 11 modern context menu.
-  The package contains only this manifest and the two logos; the COM dll and the
+  Sparse (external-content) MSIX manifest for the Windows 11 modern context menu and the
+  image and video Open With entries. The package contains only this manifest and the two logos; the COM dll and the
   app executable live in the Prisc install root, which is passed to
   Add-AppxPackage as -ExternalLocation at registration time (SparsePackageManager).
   {{VERSION}} and {{ARCH}} are substituted during packaging (build-rust.yml).
@@ -9,12 +9,13 @@
 <Package
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
     xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
     xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
     xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
-    IgnorableNamespaces="uap uap10 rescap desktop4 desktop5 com">
+    IgnorableNamespaces="uap uap3 uap10 rescap desktop4 desktop5 com">
 
   <Identity Name="Prisc.ShellExtension"
             Publisher="CN=Tidewater Technology Ltd, O=Tidewater Technology Ltd, L=Middleton, C=GB"
@@ -43,19 +44,22 @@
 
   <Applications>
     <!--
-      A sparse package must declare an Application; the Velopack root launcher is a harmless
-      target (it only relaunches current\Prisc.Ui.exe through Update.exe, and Prisc itself
-      never activates it). vpk names that root stub after packTitle (Prisc.exe), not after the
-      main exe; SparsePackageManager.RootStubFileName must name the same file. Which exe is declared here does NOT decide package identity: on
-      the Windows 11 builds measured, any process that a packaged process (Explorer's dllhost
-      surrogate hosting the COM server) creates from inside the external location - the whole
-      install root - gets this package's identity, breakaway attribute or not. That is why the
-      shell extension launches Prisc.Ui.exe through Explorer's own shell object instead
-      (crates/prisc_shell_ext/src/broker.rs, priscapp/Prisc#83).
+      A sparse package must declare an Application; the Velopack root launcher is the target.
+      It relaunches current\Prisc.Ui.exe through Update.exe with its own arguments forwarded
+      (Prisc.exe ARGS runs "Update.exe start" with ARGS after its separator, which runs
+      Prisc.Ui.exe ARGS), which is how the file association below reaches Prisc.Ui. vpk names
+      that root stub after packTitle (Prisc.exe), not after the main exe;
+      SparsePackageManager.RootStubFileName must name the same file. Which exe is declared here does NOT decide package identity: on the Windows 11
+      builds measured, any process that a packaged process creates from inside the external
+      location - the whole install root - gets this package's identity, breakaway attribute or
+      not. That is why the shell extension launches Prisc.Ui.exe through Explorer's own shell
+      object instead, and why Prisc.Ui, started packaged by Open With, relaunches itself the same
+      way (prisc_platform::launch, priscapp/Prisc#83).
+      DisplayName and Square44x44Logo are what the Open With list shows for this app.
     -->
     <Application Id="Prisc" Executable="Prisc.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Prisc Shell Extension"
-                          Description="Adds an 'Upload with Prisc' command to the File Explorer context menu."
+      <uap:VisualElements DisplayName="Prisc"
+                          Description="Adds 'Upload with Prisc' and 'Edit with Prisc' to the File Explorer context menu, and Prisc to Open With for images and videos."
                           AppListEntry="none"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\Square150x150Logo.png"
@@ -64,10 +68,19 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Prisc Shell Extension">
+              <!-- one class per verb; both live in the same dll (com_server.rs VERBS) -->
               <com:Class Id="51C48F28-F0DF-43AB-9815-0541BE51DFD8" Path="PriscShellExt_{{EXTVERSION}}.dll" ThreadingModel="STA" />
+              <com:Class Id="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" Path="PriscShellExt_{{EXTVERSION}}.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
+        <!--
+          Which items a verb is offered on is decided here; whether it shows is decided at runtime
+          by IExplorerCommand::GetState (REG_DWORD UploadVerb / EditVerb under
+          HKCU\Software\Prisc\ShellExt). Upload: every file and folder. Edit: the images and
+          videos the editors open (the same lists as the file type associations below), one
+          ItemType per extension; the app picks the image or video editor by extension.
+        -->
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
@@ -76,8 +89,78 @@
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="PriscUpload" Clsid="51C48F28-F0DF-43AB-9815-0541BE51DFD8" />
             </desktop5:ItemType>
+            <desktop5:ItemType Type=".png">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".jpg">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".jpeg">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".webp">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".bmp">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mp4">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".m4v">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mov">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".webm">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".mkv">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".avi">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".gif">
+              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+            </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
+        <!--
+          Open With for what the editors open, always on: images (image editor) and videos, GIF
+          included (video editor); the app picks the editor by extension. Activation runs the
+          Application's Executable with Parameters, so Prisc.Ui receives argv ["edit", "<path>"].
+          MultiSelectModel="Document": one launch per selected file.
+        -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="prisc.image" Parameters="edit &quot;%1&quot;" MultiSelectModel="Document">
+            <uap:DisplayName>Prisc image</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.webp</uap:FileType>
+              <uap:FileType>.bmp</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="prisc.video" Parameters="edit &quot;%1&quot;" MultiSelectModel="Document">
+            <uap:DisplayName>Prisc video</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.mp4</uap:FileType>
+              <uap:FileType>.m4v</uap:FileType>
+              <uap:FileType>.mov</uap:FileType>
+              <uap:FileType>.webm</uap:FileType>
+              <uap:FileType>.mkv</uap:FileType>
+              <uap:FileType>.avi</uap:FileType>
+              <uap:FileType>.gif</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
       </Extensions>
     </Application>
   </Applications>

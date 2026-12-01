@@ -9,10 +9,10 @@ rust-version.workspace = true
 
 # Leaf OS primitives that crates below prisc_shared need, so each question has one answer:
 # the macOS permission checks (Screen Recording, Accessibility), the physical key state, Secure
-# Event Input, and the Windows foreground grant. No serde, no image, no sentry, no prisc crate:
-# prisc_hotkeys is std-only and depends on this, as do prisc_interop, prisc_capture,
-# prisc_scroll_driver, prisc_shell_ext and the recorder stack. Every function exists on every
-# OS; where a concept is absent it answers "not applicable" or None, so callers carry no cfg.
+# Event Input, the Windows foreground grant, and launching without package identity. No serde,
+# no image, no sentry, no prisc crate: prisc_hotkeys is std-only and depends on this, as do
+# prisc_interop, prisc_capture, prisc_scroll_driver, prisc_shell_ext and the recorder stack.
+# Every function exists on every OS; where a concept is absent it answers "not applicable" or None, so callers carry no cfg.
 
 [dependencies]
 # none on Linux
@@ -20,8 +20,22 @@ rust-version.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    # SECURITY_ATTRIBUTES in CreateProcessW (launch::direct)
+    "Win32_Security",
+    # CoCreateInstance, IDispatch, IServiceProvider (launch::via_explorer)
+    "Win32_System_Com",
+    # IOleWindow, the base of IShellBrowser and IShellView (launch::via_explorer)
+    "Win32_System_Ole",
+    # CreateProcessW and its attribute list (launch::direct)
+    "Win32_System_Threading",
+    # VARIANT (launch::via_explorer)
+    "Win32_System_Variant",
+    # PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE (launch::direct)
+    "Win32_System_WindowsProgramming",
     # GetAsyncKeyState (input::is_key_down)
     "Win32_UI_Input_KeyboardAndMouse",
+    # IShellWindows, IShellDispatch2 (launch::via_explorer)
+    "Win32_UI_Shell",
     # AllowSetForegroundWindow, ASFW_ANY (foreground::grant)
     "Win32_UI_WindowsAndMessaging",
 ] }

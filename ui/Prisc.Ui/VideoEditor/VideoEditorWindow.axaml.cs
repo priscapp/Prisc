@@ -25,6 +25,7 @@ using Avalonia.VisualTree;
 using Prisc.Config;
 using Prisc.Drawing;
 using Prisc.UI.Controls;
+using Prisc.UI.Controls.Presets;
 using Prisc.UI.Helpers;
 using Prisc.UI.Services;
 using Prisc.UI.VideoEditor.Inspector;
@@ -123,14 +124,6 @@ namespace Prisc.UI.VideoEditor
         private VideoRender _trackedRender;
         private JobRunner _devRunner;
         private bool _devRenderRunning;
-
-        // the Render flyout's rows in display order — the list the arrow keys walk. Built once in
-        // InitRenderPopup; the rows themselves live in the XAML.
-        private List<Button> _renderRows;
-
-        // the user presets' rows as RebuildUserPresetRows made them, in display order
-        private readonly List<(RenderUserPreset Preset, Button Row, Avalonia.Controls.Shapes.Path Check)> _userPresetRows =
-            new List<(RenderUserPreset, Button, Avalonia.Controls.Shapes.Path)>();
 
         private const string RenderTooltip = "Render edited video";
         private const string CancelRenderTooltip = "Cancel render";
@@ -425,7 +418,7 @@ namespace Prisc.UI.VideoEditor
             UpdateMuteIcon();
 
             BuildSpeedMenu();
-            InitRenderPopup();
+            InitRenderMenu();
             InitVoiceRecorder();
 
             InitCustomizePopup();
@@ -474,6 +467,12 @@ namespace Prisc.UI.VideoEditor
         /// video player with a notice when in-process playback is unavailable.</summary>
         public static void ShowSession(SessionInfo session) => ShowSession(session, restoring: false);
 
+        /// <summary><see cref="ShowSession(SessionInfo)"/> for a request from outside the app
+        /// ("Edit with Prisc" forwarded from a second process): the window is forced to the
+        /// foreground, which a plain Activate loses to the foreground lock.</summary>
+        internal static void ShowSessionInFront(SessionInfo session) =>
+            ShowSession(session, restoring: false, forceForeground: true);
+
         /// <summary>Reopens an editor that was still open when Prisc last went down without the
         /// user closing it (see <see cref="App.KeepOpenEditorsOnExit"/>) — in the background, like
         /// the image editor's restored windows. The stale marker is dropped first: an editor that
@@ -485,7 +484,7 @@ namespace Prisc.UI.VideoEditor
             ShowSession(session, restoring: true);
         }
 
-        private static void ShowSession(SessionInfo session, bool restoring)
+        private static void ShowSession(SessionInfo session, bool restoring, bool forceForeground = false)
         {
             if (session == null)
                 return;
@@ -511,6 +510,8 @@ namespace Prisc.UI.VideoEditor
                 if (openWnd.WindowState == WindowState.Minimized)
                     openWnd.WindowState = WindowState.Normal;
                 openWnd.Activate();
+                if (forceForeground)
+                    WindowNativeExtensions.ForceForeground(openWnd);
                 return;
             }
 
@@ -556,6 +557,20 @@ namespace Prisc.UI.VideoEditor
 
             wnd.Show();
             wnd.Activate();
+            if (forceForeground)
+                WindowNativeExtensions.ForceForeground(wnd);
+        }
+
+        /// <summary>Closes every editor open on <paramref name="session"/>, which flushes its
+        /// edit and disposes the decoders holding its media open. Returns whether there was one.
+        /// Used before a render replaces a file this session reads (see
+        /// <see cref="VideoRenderManager"/>), which then reopens it.</summary>
+        internal static bool CloseFor(SessionInfo session)
+        {
+            var open = GetOpenEditors().Where(w => ReferenceEquals(w._session, session)).ToList();
+            foreach (var wnd in open)
+                wnd.Close();
+            return open.Count > 0;
         }
 
         /// <summary>
@@ -863,7 +878,7 @@ namespace Prisc.UI.VideoEditor
 
 #if DEBUG
             if (_stateDumpPath != null)
-                _stateDump = new EditorStateDump(_stateDumpPath, this, timeline, _editor);
+                _stateDump = new EditorStateDump(_stateDumpPath, this, timeline, _editor, renderMenu);
 #endif
 
             if (_editor.DurationTicks <= 0)
@@ -1719,6 +1734,12 @@ namespace Prisc.UI.VideoEditor
 
         private void OnTunnelKeyDown(object sender, KeyEventArgs e)
         {
+            // the Render menu owns the keyboard while it is open (PresetMenu's host contract): keys
+            // pressed in its popup tunnel through this window first, and none of the shortcuts
+            // below (Space play, Delete, Left/Right, the crop and voice Escapes) may run
+            if (renderMenu.HandleKey(e))
+                return;
+
             // Escape leaves "Draw crop" from anywhere, putting the crop the item had back; a drag in
             // flight on the surface is dropped by the same press.
             if (e.Key == Key.Escape && Inspector.CropDrawActive && _editor?.IsGestureActive != true)
@@ -2204,91 +2225,42 @@ namespace Prisc.UI.VideoEditor
                 return;
             }
 
-            // the pre-checks above run before the flyout opens, so it never offers a render that
+            // the pre-checks above run before the menu opens, so it never offers a render that
             // would fail the moment it was picked.
-            OpenRenderFlyout();
+            renderMenu.Open(btnRender, CreateRenderMenuSource());
         }
 
-        /// <summary>Wires the Render flyout once: the preset rows, keyboard focus on open (the
-        /// button is opened with Enter as often as with a click), Up/Down between rows, Escape to
-        /// close, and focus back on the Render button afterwards — the image editor's customize
-        /// popup keyboard behaviour, which is the app's convention for a button flyout.</summary>
-        private void InitRenderPopup()
+        /// <summary>Wires the Render menu once: the keyboard goes back to the Render button when it
+        /// closes (unless the window is closing). The menu's own keys come through
+        /// <see cref="OnTunnelKeyDown"/>, which hands it every key first while it is open.</summary>
+        private void InitRenderMenu()
         {
-            RebuildUserPresetRows();
-
-            btnPresetShare.Click += (_, _) => RenderPresetPicked(RenderPreset.Share);
-            btnPresetBest.Click += (_, _) => RenderPresetPicked(RenderPreset.BestQuality);
-            btnPresetSmall.Click += (_, _) => RenderPresetPicked(RenderPreset.SmallFile);
-            btnRenderMore.Click += (_, _) =>
-            {
-                renderPopup.IsOpen = false;
-                _ = ShowRenderOptionsAsync();
-            };
-
-            renderPopup.Opened += (_, _) => FocusRenderRow(RowForPreset(LastRenderPreset));
-
-            // covers every close path, light dismiss included
-            renderPopup.Closed += (_, _) =>
-            {
-                if (!_closing && btnRender.IsEffectivelyVisible)
-                    btnRender.Focus(NavigationMethod.Tab);
-            };
-
-            // The popup lives in its own PopupRoot with its own focus scope, so this window's key
-            // handlers never see keys pressed in it. Hook the root itself (it only exists while the
-            // popup is open, hence on attach) so the arrows and Escape work whichever row has focus.
-            TopLevel keyRoot = null;
-            renderPopupRoot.AttachedToVisualTree += (_, _) =>
-            {
-                keyRoot = TopLevel.GetTopLevel(renderPopupRoot);
-                keyRoot?.AddHandler(KeyDownEvent, RenderPopupRoot_KeyDown, RoutingStrategies.Tunnel);
-            };
-            renderPopupRoot.DetachedFromVisualTree += (_, _) =>
-            {
-                keyRoot?.RemoveHandler(KeyDownEvent, RenderPopupRoot_KeyDown);
-                keyRoot = null;
-            };
+            renderMenu.FocusOnClose = () => _closing ? null : btnRender;
         }
 
-        private void RenderPopupRoot_KeyDown(object sender, KeyEventArgs e)
-        {
-            switch (e.Key)
-            {
-                case Key.Escape:
-                    e.Handled = true;
-                    renderPopup.IsOpen = false;
-                    break;
+        /// <summary>The render presets as the shared preset code sees them. A fresh settings object
+        /// stands in when there are none (nothing is then remembered).</summary>
+        private static RenderPresetKind RenderKind() => new RenderPresetKind(Settings ?? new SettingsVideoEditor());
 
-                case Key.Down:
-                case Key.Up:
-                    e.Handled = true;
-                    MoveRenderRowFocus(e.Key == Key.Down ? 1 : -1);
-                    break;
-            }
-        }
-
-        /// <summary>Opens the preset flyout under the Render button, with the check mark on the
-        /// preset the last render used.</summary>
-        private void OpenRenderFlyout()
+        /// <summary>
+        /// What the Render menu lists and does, built on every open (another editor window may have
+        /// saved or deleted a preset since): the built-ins, the user's own presets, and "More
+        /// options…" (the render dialog). Every row's caption ends in the frame rate it would
+        /// actually render this project at — "30 fps" for Share on a 30 fps recording, not the 60
+        /// it is capped to — so it is built fresh with the project. A pick renders straight away, to
+        /// the default output folder, and becomes the last-used preset the check and Enter repeat.
+        /// </summary>
+        private IPresetMenuSource CreateRenderMenuSource()
         {
-            // another editor window may have saved or deleted a preset since this one last opened
-            RebuildUserPresetRows();
-            SyncRenderPresetChecks();
-            SyncRenderPresetCaptions();
-            renderPopup.PlacementTarget = btnRender;
-            renderPopup.IsOpen = true;
-        }
-
-        /// <summary>The built-in rows' captions, ending in the frame rate each would actually render
-        /// this project at — "30 fps" for Share on a 30 fps recording, not the 60 it is capped to,
-        /// which the project could never reach. Rebuilt on every open: an import or a relink can
-        /// change the fastest clip.</summary>
-        private void SyncRenderPresetCaptions()
-        {
-            captionPresetShare.Text = "Plays everywhere, sensible size · max 1080p · " + DescribeRenderFps(RenderPresets.MaxFpsOf(RenderPreset.Share));
-            captionPresetBest.Text = "For YouTube or keeping a master · " + DescribeRenderFps(RenderPresets.MaxFpsOf(RenderPreset.BestQuality));
-            captionPresetSmall.Text = "Fits chat upload limits · max 720p · " + DescribeRenderFps(RenderPresets.MaxFpsOf(RenderPreset.SmallFile));
+            var kind = RenderKind();
+            return new PresetMenuSource<RenderUserPreset>(kind,
+                p => (RenderPresets.TryParseKey(kind.IdOf(p), out var builtIn) ? RenderPresets.TaglineOf(builtIn) : RenderPresets.Summarize(p, includeFpsCap: false))
+                     + " · " + DescribeRenderFps(p.MaxFps),
+                null,
+                p => _ = StartRenderAsync(kind.RequestFor(p)),
+                () => _ = ShowRenderOptionsAsync(),
+                TrySaveSettings,
+                recordPick: true);
         }
 
         /// <summary>"60 fps": the rate a render capped at <paramref name="maxFps"/> is encoded at
@@ -2296,253 +2268,7 @@ namespace Prisc.UI.VideoEditor
         private string DescribeRenderFps(int maxFps) =>
             RenderFrameRate.Describe(RenderFrameRate.Resolve(_editor?.Project, maxFps));
 
-        /// <summary>The preset that will render when the flyout is opened and Enter is
-        /// pressed — what was rendered last, defaulting to Share.</summary>
-        private static RenderPreset LastRenderPreset => Settings?.LastRenderPreset ?? RenderPreset.Share;
-
-        private void SyncRenderPresetChecks()
-        {
-            var last = LastRenderPreset;
-            checkPresetShare.IsVisible = last == RenderPreset.Share;
-            checkPresetBest.IsVisible = last == RenderPreset.BestQuality;
-            checkPresetSmall.IsVisible = last == RenderPreset.SmallFile;
-            // a custom render has no row of its own, so the mark (and the focus) go to the row that
-            // would repeat it: the dialog.
-            checkRenderMore.IsVisible = last == RenderPreset.Custom;
-
-            var lastUser = LastUserPreset();
-            foreach (var (preset, _, check) in _userPresetRows)
-                check.IsVisible = ReferenceEquals(preset, lastUser);
-        }
-
-        private Button RowForPreset(RenderPreset preset) => preset switch
-        {
-            RenderPreset.BestQuality => btnPresetBest,
-            RenderPreset.SmallFile => btnPresetSmall,
-            RenderPreset.Custom => btnRenderMore,
-            RenderPreset.User => _userPresetRows.FirstOrDefault(r => ReferenceEquals(r.Preset, LastUserPreset())).Row ?? btnPresetShare,
-            _ => btnPresetShare,
-        };
-
-        private static List<RenderUserPreset> UserPresets => Settings?.RenderUserPresets ?? new List<RenderUserPreset>();
-
-        /// <summary>The user preset the last render used, or null — also when it has since been
-        /// deleted (from this window or another).</summary>
-        private static RenderUserPreset LastUserPreset()
-        {
-            if (Settings?.LastRenderPreset != RenderPreset.User)
-                return null;
-
-            var id = Settings.LastUserRenderPresetId;
-            return UserPresets.FirstOrDefault(p => p != null && p.Id == id);
-        }
-
-        /// <summary>Rebuilds the user presets' rows between the built-ins and "More options…":
-        /// a separator, then per preset its name, "Created {date} · {fps}" under it, the last-used check
-        /// mark and an X that deletes it. The arrow keys walk them with the built-in rows.</summary>
-        private void RebuildUserPresetRows()
-        {
-            userPresetRows.Children.Clear();
-            _userPresetRows.Clear();
-
-            var presets = UserPresets.Where(p => p != null && !String.IsNullOrEmpty(p.Name)).ToList();
-            if (presets.Count > 0)
-            {
-                userPresetRows.Children.Add(new Border
-                {
-                    Height = 1,
-                    Margin = new Thickness(6, 5),
-                    [!Border.BackgroundProperty] = new DynamicResourceExtension("SemiColorBorder"),
-                });
-            }
-
-            var rowTheme = (ControlTheme)this.FindResource("RenderPresetRowTheme");
-            var deleteTheme = (ControlTheme)this.FindResource("RenderPresetDeleteTheme");
-
-            foreach (var preset in presets)
-            {
-                var caption = new TextBlock
-                {
-                    FontSize = 11,
-                    Text = "Created " + preset.CreatedUtc.ToLocalTime().ToString("d", CultureInfo.CurrentCulture) +
-                           " · " + DescribeRenderFps(preset.MaxFps) +
-                           (preset.DeleteSession ? " · deletes session" : ""),
-                    TextWrapping = TextWrapping.Wrap,
-                    [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("SemiColorText2"),
-                };
-
-                var check = new Avalonia.Controls.Shapes.Path
-                {
-                    Width = 11,
-                    Height = 11,
-                    Margin = new Thickness(8, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Data = (Geometry)this.FindResource("IconCheckmark"),
-                    Stretch = Stretch.Uniform,
-                    IsVisible = false,
-                    [!Avalonia.Controls.Shapes.Shape.FillProperty] = new DynamicResourceExtension("SemiColorPrimary"),
-                };
-
-                var delete = new Button
-                {
-                    Theme = deleteTheme,
-                    Margin = new Thickness(6, 0, -4, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Focusable = false,
-                };
-                ToolTip.SetTip(delete, "Delete preset");
-                Grid.SetColumn(check, 1);
-                Grid.SetColumn(delete, 2);
-
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
-                grid.Children.Add(new StackPanel
-                {
-                    Spacing = 2,
-                    Children =
-                    {
-                        new TextBlock { FontWeight = FontWeight.SemiBold, Text = preset.Name, TextTrimming = TextTrimming.CharacterEllipsis },
-                        caption,
-                    },
-                });
-                grid.Children.Add(check);
-                grid.Children.Add(delete);
-
-                var row = new Button { Theme = rowTheme, Content = grid };
-                row.Click += (_, _) => UserPresetPicked(preset);
-                delete.Click += (_, e) =>
-                {
-                    // the X sits inside the row button: the row must not render as well
-                    e.Handled = true;
-                    DeleteUserPreset(preset);
-                };
-
-                userPresetRows.Children.Add(row);
-                _userPresetRows.Add((preset, row, check));
-            }
-
-            _renderRows = new List<Button> { btnPresetShare, btnPresetBest, btnPresetSmall };
-            _renderRows.AddRange(_userPresetRows.Select(r => r.Row));
-            _renderRows.Add(btnRenderMore);
-        }
-
-        /// <summary>A user preset's row was activated: the same one-click render as a built-in.</summary>
-        private void UserPresetPicked(RenderUserPreset preset)
-        {
-            renderPopup.IsOpen = false;
-
-            if (Settings != null)
-            {
-                Settings.LastRenderPreset = RenderPreset.User;
-                Settings.LastUserRenderPresetId = preset.Id;
-                TrySaveSettings();
-            }
-
-            _ = StartRenderAsync(RenderPresets.Create(preset));
-        }
-
-        /// <summary>The row's X. No confirmation: a preset is three settings and a name, and the
-        /// flyout stays open so several can be cleared in a row. Focus moves to the row that took
-        /// its place (or Share) so the keyboard is not left on a removed control.</summary>
-        private void DeleteUserPreset(RenderUserPreset preset)
-        {
-            if (Settings == null)
-                return;
-
-            var index = _userPresetRows.FindIndex(r => ReferenceEquals(r.Preset, preset));
-
-            Settings.RenderUserPresets = UserPresets.Where(p => !ReferenceEquals(p, preset)).ToList();
-            if (Settings.LastRenderPreset == RenderPreset.User && Settings.LastUserRenderPresetId == preset.Id)
-            {
-                Settings.LastRenderPreset = RenderPreset.Share;
-                Settings.LastUserRenderPresetId = null;
-            }
-            TrySaveSettings();
-
-            RebuildUserPresetRows();
-            SyncRenderPresetChecks();
-
-            var next = _userPresetRows.Count == 0 ? btnPresetShare
-                : _userPresetRows[Math.Clamp(index, 0, _userPresetRows.Count - 1)].Row;
-            FocusRenderRow(next);
-        }
-
-        /// <summary>The dialog's "Save current settings as new preset": the request's encoder and
-        /// after-render settings under the typed name. A name already in the list (ignoring case) is updated in
-        /// place rather than listed twice. Returns the saved preset.</summary>
-        private static RenderUserPreset SaveUserPreset(RenderRequest request)
-        {
-            var presets = UserPresets.Where(p => p != null).ToList();
-            var existing = presets.FirstOrDefault(p => String.Equals(p.Name, request.SaveAsPresetName, StringComparison.OrdinalIgnoreCase));
-            var preset = new RenderUserPreset
-            {
-                Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
-                Name = request.SaveAsPresetName,
-                Crf = request.Crf,
-                MaxHeight = request.MaxHeight,
-                MaxFps = request.MaxFps,
-                HardwareEncoder = request.HardwareEncoder,
-                Container = request.Container,
-                CopyToClipboard = request.CopyToClipboard,
-                ShowInFolder = request.ShowInFolder,
-                DeleteSession = request.DeleteSession,
-                CreatedUtc = DateTime.UtcNow,
-            };
-
-            if (existing != null)
-                presets[presets.IndexOf(existing)] = preset;
-            else
-                presets.Add(preset);
-
-            Settings.RenderUserPresets = presets;
-            return preset;
-        }
-
-        /// <summary>Posted: on open the popup root is still laying out, so an immediate Focus() is
-        /// dropped on the way in (the image editor's popups do the same). Skipped if the popup
-        /// closed in the meantime.</summary>
-        private void FocusRenderRow(Button row)
-        {
-            if (row == null)
-                return;
-
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (renderPopup.IsOpen && row.IsLoaded)
-                    row.Focus(NavigationMethod.Tab);
-            }, DispatcherPriority.Background);
-        }
-
-        /// <summary>Moves the keyboard one row down (+1) or up (-1), wrapping — a four-row menu is
-        /// quicker to reach the end of by going up than by pressing Down four times.</summary>
-        private void MoveRenderRowFocus(int delta)
-        {
-            if (_renderRows == null || _renderRows.Count == 0)
-                return;
-
-            var current = _renderRows.FindIndex(r => r.IsFocused);
-            if (current < 0)
-                current = delta > 0 ? -1 : 0;
-
-            var next = ((current + delta) % _renderRows.Count + _renderRows.Count) % _renderRows.Count;
-            _renderRows[next].Focus(NavigationMethod.Tab);
-        }
-
-        /// <summary>A preset row was activated: remember it as the flyout's default and render with
-        /// it straight away — the whole point of the flyout is that a preset is one click.</summary>
-        private void RenderPresetPicked(RenderPreset preset)
-        {
-            renderPopup.IsOpen = false;
-
-            if (Settings != null)
-            {
-                Settings.LastRenderPreset = preset;
-                TrySaveSettings();
-            }
-
-            _ = StartRenderAsync(RenderPresets.Create(preset, Settings));
-        }
-
-        /// <summary>The flyout's "More options…" row: the render dialog, prefilled from the
+        /// <summary>The menu's "More options…" row: the render dialog, prefilled from the
         /// last-used preset (or the last custom values), and the render it describes.</summary>
         private async Task ShowRenderOptionsAsync()
         {
@@ -2564,34 +2290,24 @@ namespace Prisc.UI.VideoEditor
                 ceiling.Num, ceiling.Den,
                 TimeSpan.FromTicks(Math.Max(0, durationTicks)));
 
-            // a user preset opens the dialog on its own values; anything else as before
-            var lastUser = LastUserPreset();
-            var initial = lastUser != null ? RenderPresets.Create(lastUser) : RenderPresets.Create(LastRenderPreset, Settings);
-            var request = await RenderOptionsDialog.ShowAsync(this, info, initial, DefaultRenderOutputPath(initial.Container), IsRecentsSession);
+            var kind = RenderKind();
+            var initial = kind.LastUsedRequest();
+            // a session saved somewhere before opens the dialog on that file's container too:
+            // an edit last saved as .mkv is offered as .mkv, not renamed to the preset's .mp4.
+            if (IsRecentsSession)
+                initial = initial with { Container = RenderTarget.ContainerFor(SaveDestination, InitialFilePath, initial.Container) };
+            // the session's own file is rendered over again without asking
+            var request = await RenderOptionsDialog.ShowAsync(this, Settings, info, initial,
+                SuggestedRenderOutputPath(initial.Container), IsRecentsSession ? SaveDestination : null, IsRecentsSession);
             if (request == null)
                 return; // canceled
 
+            // the dialog's values become the standing ones, a named preset is saved, and the menu
+            // checks the preset the run amounts to (a new preset, so the menu's Enter repeats it;
+            // a matching built-in or custom one; else "More options…")
             if (Settings != null)
             {
-                // the dialog's values become the custom ones the next dialog opens on, and the
-                // flyout checks the row they amount to (Custom when they match no preset).
-                Settings.CustomRenderCrf = request.Crf;
-                Settings.CustomRenderMaxHeight = request.MaxHeight;
-                Settings.CustomRenderMaxFps = request.MaxFps;
-                Settings.CopyToClipboardAfterRender = request.CopyToClipboard;
-                Settings.ShowInFolderAfterRender = request.ShowInFolder;
-                Settings.HardwareEncodeRender = request.HardwareEncoder;
-                Settings.RenderContainer = request.Container;
-                Settings.LastRenderPreset = RenderPresets.Match(request.Crf, request.MaxHeight, request.MaxFps);
-
-                // a new preset becomes the last-used row, so the flyout's Enter repeats it
-                if (!String.IsNullOrEmpty(request.SaveAsPresetName))
-                {
-                    var saved = SaveUserPreset(request);
-                    Settings.LastRenderPreset = RenderPreset.User;
-                    Settings.LastUserRenderPresetId = saved.Id;
-                }
-
+                kind.RecordDialogRender(request);
                 TrySaveSettings();
             }
 
@@ -2606,6 +2322,21 @@ namespace Prisc.UI.VideoEditor
             IsRecentsSession
                 ? VideoRenderManager.GetOutputPath(_session, container)
                 : VideoRenderManager.GetOutputPathBeside(_videoPath, _session?.FilePath, container);
+
+        /// <summary>What the dialog's "Save to" box opens on: where this edit was last saved, else
+        /// the file it was opened from ("Edit with Prisc"), so saving over the original is one
+        /// Enter and an overwrite prompt away, as in any editor. A session with neither, or a
+        /// harness, gets <see cref="DefaultRenderOutputPath"/>. The quick presets keep rendering to
+        /// that default and only the dialog suggests a place.</summary>
+        private string SuggestedRenderOutputPath(VideoContainer container) =>
+            IsRecentsSession
+                ? RenderTarget.SuggestOutputPath(SaveDestination, InitialFilePath, null, container)
+                  ?? DefaultRenderOutputPath(container)
+                : DefaultRenderOutputPath(container);
+
+        // the shared session fields, read in one place so the dialog's two lookups agree
+        private string SaveDestination => _session?.SaveDestination;
+        private string InitialFilePath => _session?.InitialFilePath;
 
         /// <summary>Starts <paramref name="request"/>: through the render manager when this editor
         /// is on a Recents session, in-process when it is not (the dev harnesses).</summary>
@@ -2716,7 +2447,7 @@ namespace Prisc.UI.VideoEditor
         }
 
         /// <summary>Dev-mode render (the --video-edit harnesses): writes the same job file the manager
-        /// would — quality, size cap and all, from the flyout or the dialog exactly as a real render
+        /// would — quality, size cap and all, from the menu or the dialog exactly as a real render
         /// gets them — puts the output beside what is being edited, and runs the render tool directly
         /// without creating any Recents entry.</summary>
         private async Task RunDevRenderAsync(RenderRequest request)
@@ -2725,6 +2456,19 @@ namespace Prisc.UI.VideoEditor
             var outputPath = String.IsNullOrEmpty(request.OutputPath)
                 ? DefaultRenderOutputPath(request.Container)
                 : request.OutputPath;
+
+            // the harness keeps its own player open on what it edits and has no session to rebuild
+            // afterwards, so it does not offer the Recents path's render-over-the-original
+            if (RenderTarget.IsInput(project, outputPath))
+            {
+                await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning,
+                    "This edit reads " + Path.GetFileName(outputPath) + ", so the harness can't render over it. Pick another name.",
+                    "Can't render the video");
+                return;
+            }
+
+            // an existing file is only replaced once the render has succeeded (see RenderTarget)
+            var renderPath = RenderTarget.ChooseRenderPath(outputPath, isInput: false);
             var workDir = Path.Combine(Path.GetTempPath(), "prisc-video-edit-" + Guid.NewGuid().ToString("N"));
 
             try
@@ -2732,7 +2476,7 @@ namespace Prisc.UI.VideoEditor
                 Directory.CreateDirectory(workDir);
 
                 var argsPath = ProjectFileWriter.Write(
-                    Path.Combine(workDir, VideoRenderManager.RenderArgsFileName), project, outputPath,
+                    Path.Combine(workDir, VideoRenderManager.RenderArgsFileName), project, renderPath,
                     RenderPresets.ClampCrf(request.Crf),
                     request.HardwareEncoder ? Prisc.VideoSDK.Media.VideoEncoder.Auto : Prisc.VideoSDK.Media.VideoEncoder.Software,
                     Math.Max(0, request.MaxHeight));
@@ -2749,13 +2493,31 @@ namespace Prisc.UI.VideoEditor
                 switch (result.Outcome)
                 {
                     case JobOutcome.Success:
+                        var written = result.OutputPath ?? renderPath;
+                        if (!RenderTarget.SamePath(renderPath, outputPath))
+                        {
+                            try
+                            {
+                                await Task.Run(() => RenderTarget.Replace(written, outputPath));
+                                written = outputPath;
+                            }
+                            catch (RenderReplaceException ex)
+                            {
+                                await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning,
+                                    ex.Message + " The render was left at " + written + ".", "Couldn't replace the video");
+                                break;
+                            }
+                        }
+
                         // the same after-render actions (and the same toast) a real render runs
-                        await RenderAfterActions.RunAsync(this, result.OutputPath ?? outputPath,
+                        await RenderAfterActions.RunAsync(this, written,
                             request.CopyToClipboard, request.ShowInFolder);
                         break;
                     case JobOutcome.Canceled:
+                        DeleteTempRender(renderPath, outputPath);
                         break;
                     default:
+                        DeleteTempRender(renderPath, outputPath);
                         await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Error,
                             String.IsNullOrEmpty(result.Message) ? "The video render failed." : result.Message,
                             "Video render failed");
@@ -2781,6 +2543,20 @@ namespace Prisc.UI.VideoEditor
 
                 try { Directory.Delete(workDir, recursive: true); }
                 catch {; }
+            }
+        }
+
+        /// <summary>A harness render that did not finish leaves its temporary file behind when the
+        /// tool was killed rather than asked to stop. The target itself is never touched.</summary>
+        private static void DeleteTempRender(string renderPath, string outputPath)
+        {
+            if (RenderTarget.SamePath(renderPath, outputPath))
+                return;
+
+            try { File.Delete(renderPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Failed to delete the temporary render: " + ex.Message);
             }
         }
 
