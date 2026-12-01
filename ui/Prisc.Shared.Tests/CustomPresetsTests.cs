@@ -393,8 +393,11 @@ namespace Prisc.Shared.Tests
             editor.CustomImageSavePresets = new List<ImageSavePreset> { mine };
             var kind = new ImagePresetKind(editor);
 
-            var dialog = new ImageSavePreset { Id = Guid.Empty, Format = ImageSaveFormat.WebP, Quality = 80 };
+            var dialog = new ImageSavePreset { Id = Guid.Empty, Format = ImageSaveFormat.WebP, Quality = 80, ShowInFolder = true };
             Assert.Same(ImageSavePreset.BuiltIns[2], CustomPresets.MatchValues(kind, dialog));
+            // the after-save actions are part of what a preset does
+            Assert.Null(CustomPresets.MatchValues(kind, dialog with { ShowInFolder = false }));
+            Assert.Null(CustomPresets.MatchValues(kind, dialog with { CopyToClipboard = true }));
 
             Assert.Same(editor.CustomImageSavePresets[0], CustomPresets.MatchValues(kind, mine with { Id = Guid.Empty, Name = "" }));
             Assert.Null(CustomPresets.MatchValues(kind, dialog with { Quality = 79 }));
@@ -425,8 +428,8 @@ namespace Prisc.Shared.Tests
         public void ImageKind_Summarize_IsTheSharedSummary()
         {
             var kind = new ImagePresetKind(new SettingsEditor());
-            Assert.Equal("JPEG · quality 85 · up to 1 MB · no transparency", kind.Summarize(ImageSavePreset.BuiltIns[3]));
-            Assert.Equal("WebP · lossless", kind.Summarize(ImageSavePreset.BuiltIns[1]));
+            Assert.Equal("JPEG · quality 85 · up to 1 MB · no transparency · shows in folder", kind.Summarize(ImageSavePreset.BuiltIns[3]));
+            Assert.Equal("WebP · lossless · shows in folder", kind.Summarize(ImageSavePreset.BuiltIns[1]));
         }
     }
 }
