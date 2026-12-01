@@ -26,7 +26,7 @@ namespace Prisc.UI
     /// there is no Explorer entry at all.
     ///
     /// Registration goes through <c>powershell.exe</c> (Add-AppxPackage/Get-AppxPackage): the
-    /// plain net10.0 TFM has no WinRT projection for the PackageManager API, and shelling out
+    /// plain net11.0 TFM has no WinRT projection for the PackageManager API, and shelling out
     /// keeps it that way. The DLL ships named for the extension crate's own version
     /// (<c>PriscShellExt_1.1.0.dll</c>, independent of the app version) and is copied out of
     /// <c>current\</c> to the install root under that same name: Explorer's file lock can never

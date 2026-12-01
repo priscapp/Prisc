@@ -4,7 +4,7 @@
        locator, client and child plumbing around them. No package references, so Prisc.Ui,
        Prisc.VideoSDK and Prisc.VideoRender can all use it. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <RootNamespace>Prisc.Ipc</RootNamespace>

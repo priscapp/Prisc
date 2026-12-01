@@ -3,7 +3,7 @@
        curve bend, the angle snap), with no package references so both can share it: the image
        editor without pulling in FFmpeg, the headless renderer without pulling in Avalonia. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <!-- Not Prisc.Geometry: a namespace of that name would shadow Avalonia's Geometry type in

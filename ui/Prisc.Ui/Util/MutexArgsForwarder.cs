@@ -334,7 +334,7 @@ namespace Prisc.Util
             {
                 // Never owned: the mutex is constructed with initiallyOwned:false purely to detect a
                 // second instance, so there is nothing to release (ReleaseMutex always threw
-                // ApplicationException here). Disposing closes our handle, which frees the name for
+                // here). Disposing closes our handle, which frees the name for
                 // the next instance.
                 try { _mutex.Dispose(); }
                 catch { }

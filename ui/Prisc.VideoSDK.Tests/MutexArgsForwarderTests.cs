@@ -34,8 +34,11 @@ namespace Prisc.VideoSDK.Tests
             // Why Dispose no longer calls ReleaseMutex: the forwarder's mutex is constructed with
             // initiallyOwned: false only to detect a second instance, so it was never owned and
             // releasing it always threw. Proved on a per-run name, never the machine-wide one.
+            // Windows reports it as ApplicationException; .NET 11's managed named mutex on Unix as
+            // InvalidOperationException.
             using var mutex = new Mutex(false, "PriscTest-" + Guid.NewGuid().ToString("N"), out _);
-            Assert.Throws<ApplicationException>(() => mutex.ReleaseMutex());
+            var ex = Record.Exception(() => mutex.ReleaseMutex());
+            Assert.True(ex is ApplicationException or InvalidOperationException, $"unexpected: {ex}");
         }
     }
 }

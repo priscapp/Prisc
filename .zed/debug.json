@@ -3,8 +3,8 @@
     "label": "Debug .NET",
     "adapter": "netcoredbg",
     "request": "launch",
-    "program": "${ZED_WORKTREE_ROOT}/ui/Prisc.Ui/bin/Debug/net10.0/Prisc.Ui.dll",
-    "cwd": "${ZED_WORKTREE_ROOT}/ui/Prisc.Ui/bin/Debug/net10.0",
+    "program": "${ZED_WORKTREE_ROOT}/ui/Prisc.Ui/bin/Debug/net11.0/Prisc.Ui.dll",
+    "cwd": "${ZED_WORKTREE_ROOT}/ui/Prisc.Ui/bin/Debug/net11.0",
     "build": {
       "command": "dotnet",
       "args": [
