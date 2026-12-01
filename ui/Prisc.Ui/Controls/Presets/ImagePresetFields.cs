@@ -100,6 +100,14 @@ namespace Prisc.UI.Controls.Presets
 
             form.AddRow("Background", BackgroundSwatch(current, form.Edit), p => p.Format == ImageSaveFormat.Jpeg);
 
+            // the render dialog's "After render" minus Delete session: an image's session is
+            // what the saved file was made from, and stays to be edited again
+            var copy = new CheckBox { Content = "Copy file to clipboard", IsChecked = preset.CopyToClipboard };
+            copy.IsCheckedChanged += (_, _) => form.Edit(p => p with { CopyToClipboard = copy.IsChecked == true });
+            var reveal = new CheckBox { Content = "Show in folder", IsChecked = preset.ShowInFolder };
+            reveal.IsCheckedChanged += (_, _) => form.Edit(p => p with { ShowInFolder = reveal.IsChecked == true });
+            form.AddRow("After save", new StackPanel { Spacing = 6, Children = { copy, reveal } }, labelTop: 5);
+
             return form.Finish();
         }
 

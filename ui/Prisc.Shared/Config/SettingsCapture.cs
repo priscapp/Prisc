@@ -210,15 +210,6 @@ namespace Prisc.Config
             set => Set(ref _scrollCaptureRewindToTop, value);
         }
 
-        [Category("Saving")]
-        [DisplayName("Open saved files in Explorer")]
-        [Description("Show the file in Explorer after saving a capture.")]
-        public bool OpenSavedInExplorer
-        {
-            get => _openSavedInExplorer;
-            set => Set(ref _openSavedInExplorer, value);
-        }
-
         /// <summary>
         /// Applied when the setting is left blank, and the value the capture overlay already
         /// defaults to — so the shell only spends a <c>--filename-pattern</c> argument on a
@@ -252,6 +243,5 @@ namespace Prisc.Config
         private bool _ocrEnabled = true;
         private bool _imageSearchEnabled = true;
         private double _obscuredWindowDetectionThreshold = 0.80;
-        private bool _openSavedInExplorer = true;
     }
 }

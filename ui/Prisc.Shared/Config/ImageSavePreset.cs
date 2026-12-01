@@ -74,6 +74,14 @@ namespace Prisc.Config
         [JsonConverter(typeof(ColorJsonConverter))]
         public Color JpegBackground { get; set; } = Colors.White;
 
+        /// <summary>After save: put the saved file on the clipboard (as a file, with its picture
+        /// and the editor's layers), like the video editor's "Copy file to clipboard".</summary>
+        public bool CopyToClipboard { get; set; }
+
+        /// <summary>After save: show the saved file in its folder. Only when the save went to a
+        /// new location; a silent overwrite of the session's own file never does.</summary>
+        public bool ShowInFolder { get; set; }
+
         /// <summary>Whether this preset can store transparent pixels.</summary>
         [JsonIgnore]
         public bool KeepsTransparency => Format != ImageSaveFormat.Jpeg;
@@ -125,6 +133,7 @@ namespace Prisc.Config
                 Id = MaximumQualityId,
                 Name = "Maximum quality",
                 Description = "Every pixel kept, transparency too. Opens everywhere.",
+                ShowInFolder = true,
                 Format = ImageSaveFormat.Png,
             },
             new ImageSavePreset
@@ -132,6 +141,7 @@ namespace Prisc.Config
                 Id = BetterCompressionId,
                 Name = "Better compression",
                 Description = "Every pixel and transparency kept in a smaller file. Some older apps can't open it.",
+                ShowInFolder = true,
                 Format = ImageSaveFormat.WebP,
                 Lossless = true,
             },
@@ -140,6 +150,7 @@ namespace Prisc.Config
                 Id = BalancedId,
                 Name = "Balanced",
                 Description = "Looks nearly the same, much smaller. Keeps transparency.",
+                ShowInFolder = true,
                 Format = ImageSaveFormat.WebP,
                 // 80, not 90: on real screenshots 90 was sometimes bigger than lossless WebP
                 Quality = 80,
@@ -149,6 +160,7 @@ namespace Prisc.Config
                 Id = SpaceSaverId,
                 Name = "Space saver",
                 Description = "Under 1 MB, shrinking it if it has to. Loses transparency.",
+                ShowInFolder = true,
                 Format = ImageSaveFormat.Jpeg,
                 Quality = 85,
                 MaxFileSizeKB = 1024,
@@ -183,6 +195,10 @@ namespace Prisc.Config
 
             if (!preset.KeepsTransparency)
                 parts.Add("no transparency");
+            if (preset.CopyToClipboard)
+                parts.Add("copies");
+            if (preset.ShowInFolder)
+                parts.Add("shows in folder");
 
             return String.Join(" · ", parts);
         }

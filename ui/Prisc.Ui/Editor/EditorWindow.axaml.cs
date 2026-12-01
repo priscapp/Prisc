@@ -1725,12 +1725,21 @@ namespace Prisc.UI
                 var progress = new Progress<double>(v => btnSave.Progress = v);
 
                 ImageSaveResult result;
+                byte[] clipboardPng = null;
                 try {
-                    result = await Task.Run(() => {
+                    (result, clipboardPng) = await Task.Run(() => {
                         using var source = pixels.ToSkBitmap();
                         var encoded = ImageSaveEncoder.Encode(source, chosen, progress);
                         WriteFileReplacing(path, encoded.Data);
-                        return encoded;
+
+                        // "Copy to clipboard" after save: the picture is the saved file's pixels,
+                        // decoded, so what pastes as an image matches what the file holds
+                        byte[] png = null;
+                        if (chosen.CopyToClipboard) {
+                            using var decoded = ImageSaveEncoder.Decode(encoded.Data);
+                            png = decoded == null ? null : ImageSaveEncoder.EncodePng(decoded);
+                        }
+                        return (encoded, png);
                     });
                 } catch (Exception ex) {
                     Debug.WriteLine("Saving the image failed: " + ex);
@@ -1743,17 +1752,31 @@ namespace Prisc.UI
                 // after the write: the stamp is what "Edit with Prisc" later compares the file with
                 _session?.RecordSave(path);
 
+                // the preset's after-save actions. Copy runs on every save, a silent overwrite
+                // included (save, then paste the fresh file); a silent overwrite is the same file
+                // again, so only a new location is worth showing in its folder.
+                var copied = false;
+                if (clipboardPng != null) {
+                    try {
+                        var graphics = GraphicsSerializer.SerializeToUtf8Bytes(drawingCanvas.GraphicsList.GetGraphicList(false));
+                        await ClipboardImpl.SetClipboardCanvasData(Clipboard, StorageProvider, clipboardPng, graphics, path);
+                        copied = true;
+                    } catch (Exception ex) {
+                        Debug.WriteLine("Copying the saved image failed: " + ex);
+                        SentryConfig.CaptureHandled(ex, "editor.save-copy");
+                    }
+                }
+
                 if (newLocation) {
                     _settings.General.LastSavePath = Path.GetDirectoryName(path);
-                    // a silent overwrite is the same file again; only a new location is worth showing
-                    if (_settings.Capture.OpenSavedInExplorer)
+                    if (chosen.ShowInFolder)
                         ShellHelper.RevealFileInFolder(path);
                 }
 
                 TrySaveSettings(); // settings no longer auto-save on PropertyChanged
 
                 if (result.FitsSizeLimit)
-                    Toast.Show(this, newLocation ? "Image Saved" : $"Saved {Path.GetFileName(path)}");
+                    Toast.Show(this, (newLocation ? "Image Saved" : $"Saved {Path.GetFileName(path)}") + (copied ? " and copied" : ""));
                 else
                     Toast.Show(this, $"Saved, but at {FormatKB(result.Data.Length)} it is over the {FormatKB(chosen.MaxFileSizeKB * 1024L)} limit of {ImageSaveMenu.NameOf(chosen)}",
                         NotificationType.Warning);

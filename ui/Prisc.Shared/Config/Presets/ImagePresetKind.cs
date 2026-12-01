@@ -43,7 +43,7 @@ namespace Prisc.Config.Presets
         public ImageSavePreset WithIdentity(ImageSavePreset preset, string id, string name) =>
             preset with { Id = IdOfKey(id), Name = name ?? "", Description = "" };
 
-        public ImageSavePreset CreateNew() => new() { Name = "New preset", Format = ImageSaveFormat.WebP, Quality = 85 };
+        public ImageSavePreset CreateNew() => new() { Name = "New preset", Format = ImageSaveFormat.WebP, Quality = 85, ShowInFolder = true };
 
         public string Summarize(ImageSavePreset preset) => ImageSavePreset.Summarize(preset);
 
