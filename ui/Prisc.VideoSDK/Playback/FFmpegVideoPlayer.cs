@@ -254,7 +254,11 @@ namespace Prisc.VideoSDK.Playback
                 if (!_seekLoopActive)
                 {
                     _seekLoopActive = true;
-                    _seekTask = Task.Run(SeekLoop);
+
+                    // its own thread, never a pool work item: a starved pool starts the loop
+                    // late, and until it runs a skip-range hop leaves the cut material playing.
+                    _seekTask = Task.Factory.StartNew(SeekLoop, CancellationToken.None,
+                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
 
                 return _seekTask;
@@ -381,8 +385,12 @@ namespace Prisc.VideoSDK.Playback
                     resumeAt - pos > TimeSpan.FromMilliseconds(2) &&
                     Interlocked.CompareExchange(ref _skipSeekBusy, 1, 0) == 0)
                 {
+                    // released on the seek loop's own thread as it finishes, not by a pool work
+                    // item: queued behind a starved pool, the flag would stay up and the next
+                    // skip range could not be hopped.
                     SeekAsync(resumeAt, SeekMode.Exact)
-                        .ContinueWith(_ => Interlocked.Exchange(ref _skipSeekBusy, 0));
+                        .ContinueWith(_ => Interlocked.Exchange(ref _skipSeekBusy, 0),
+                            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
 
                 // audio finished before video: hand the clock to the stopwatch so video plays out.
