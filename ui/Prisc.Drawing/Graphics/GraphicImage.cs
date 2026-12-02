@@ -481,8 +481,9 @@ namespace Prisc.Drawing.Graphics
 
         /// <summary>Leaves crop mode. Committing turns the adjusted bounds into the new crop;
         /// cancelling puts the bounds back as they were when crop mode was entered. Either way a
-        /// history step is offered — a cancel after crop-mode drags (each its own step) records
-        /// the revert, and one after no drags at all is a no-op the undo manager drops.</summary>
+        /// history step is offered once crop mode has closed: the canvas records no steps while
+        /// a crop is open, so a commit is the whole crop as one step, and a cancel is a no-op
+        /// the undo manager drops.</summary>
         internal void EndCrop(bool commit = true)
         {
             if (!Editing) return;
@@ -510,12 +511,15 @@ namespace Prisc.Drawing.Graphics
 
         private void FinishCrop()
         {
-            _editingCanvas?.AddCommandToHistory(false);
+            // close crop mode before committing: DrawingCanvas.AddCommandToHistory ignores
+            // commits while a crop is open
+            var canvas = _editingCanvas;
             _editingAnchor = default;
             _editingRestore = default;
             _editingCanvas = null;
 
             OnPropertyChanged(nameof(Editing));
+            canvas?.AddCommandToHistory(false);
         }
 
         /// <summary>Drop the carried sub-unit rounding residual at the end of a drag — it belongs to

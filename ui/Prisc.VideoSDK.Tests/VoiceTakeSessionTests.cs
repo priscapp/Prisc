@@ -191,6 +191,32 @@ namespace Prisc.VideoSDK.Tests
         }
 
         [Fact]
+        public void A_take_from_a_playhead_parked_on_the_frame_before_the_last_take_end_continues_its_row()
+        {
+            // the re-seek to a finished take's end parks on a frame of the footage (30 fps here,
+            // 33.3 ms), so it can land just inside the take: 11.1667 s for a take ending at 11.18 s
+            var session = NewSession();
+            var first = Record(session, 0, Ms(11_180));
+            var second = Record(session, Ms(11_167), Ms(2_000));
+
+            Assert.Equal(first.TrackId, second.TrackId);
+            Assert.Equal(Ms(11_180), second.TimelineStartTicks);
+            Assert.Single(session.Project.Tracks, t => t.Kind == TrackKind.Audio);
+            Assert.Empty(session.Project.Validate());
+        }
+
+        [Fact]
+        public void A_take_more_than_a_frame_inside_the_last_take_still_gets_a_new_row()
+        {
+            var session = NewSession();
+            var first = Record(session, 0, Ms(11_180));
+            var second = Record(session, Ms(11_100), Ms(2_000));
+
+            Assert.NotEqual(first.TrackId, second.TrackId);
+            Assert.Equal(Ms(11_100), second.TimelineStartTicks);
+        }
+
+        [Fact]
         public void A_take_over_an_existing_clip_gets_a_new_row()
         {
             var session = NewSession();
