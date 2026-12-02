@@ -309,6 +309,7 @@ cargo build -p prisc_interop
 dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj
 dotnet test ui/Prisc.Ipc.Tests/Prisc.Ipc.Tests.csproj
 dotnet test ui/Prisc.VideoSDK.Tests/Prisc.VideoSDK.Tests.csproj
+dotnet test ui/Prisc.Ui.Tests/Prisc.Ui.Tests.csproj
 dotnet test ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj
 dotnet test ui/Prisc.Drawing.Tests/Prisc.Drawing.Tests.csproj
 ```

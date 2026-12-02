@@ -307,6 +307,7 @@ jobs:
           dotnet test ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj -c Release --nologo
           dotnet test ui/Prisc.Drawing.Tests/Prisc.Drawing.Tests.csproj -c Release --nologo
           dotnet test ui/Prisc.Ipc.Tests/Prisc.Ipc.Tests.csproj -c Release --nologo
+          dotnet test ui/Prisc.Ui.Tests/Prisc.Ui.Tests.csproj -c Release --nologo
 
       # tools/ci/interop-probe.sh: every C# facade and wrapper once in the real app. Runs even when
       # an earlier test step failed, so every run yields the probe JSON.

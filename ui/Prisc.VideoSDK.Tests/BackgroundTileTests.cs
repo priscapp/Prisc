@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Avalonia.Platform;
+using Prisc.Testing;
 using Prisc.UI.VideoEditor.Inspector;
 using Prisc.VideoSDK.Composition;
 using SkiaSharp;
