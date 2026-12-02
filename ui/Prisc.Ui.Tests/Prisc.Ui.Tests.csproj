@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The app's own tests (tray, Draw on Screen, hotkeys, share region, settings controls, the shell
+       extension's packaging, ...). The video editor's suite is Prisc.VideoSDK.Tests. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CA2007;xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- headless Avalonia for the few controls tested as controls ([AvaloniaFact], see
+         HeadlessApp); every other test here is a plain [Fact] and never starts it, and never
+         runs alongside one (HeadlessApp.Collection) -->
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Prisc.Ui\Prisc.Ui.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- skips (locally) or fails (PRISC_INTEROP_REQUIRED=1) a test that needs prisc_interop -->
+    <Compile Include="..\Prisc.Interop\Testing\InteropTestGate.cs" Link="InteropTestGate.cs" />
+    <!-- shared with Prisc.VideoSDK.Tests' BackgroundTileTests -->
+    <Compile Include="..\Prisc.VideoSDK.Tests\AvaloniaAssetLoaderBind.cs" Link="AvaloniaAssetLoaderBind.cs" />
+  </ItemGroup>
+</Project>

@@ -3,19 +3,19 @@ using System.Linq;
 using System.Reflection;
 using Avalonia;
 
-namespace Prisc.VideoSDK.Tests
+namespace Prisc.Testing
 {
     /// <summary>
     /// Binds a real <c>IAssetLoader</c> so <c>avares://</c> resolves outside a running app.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Two suites need this and neither can afford to guess: <see cref="FileIconAssetTests"/>
-    /// reaches for the shipped file-type SVGs and for Inter, and <see cref="BackgroundTileTests"/>
+    /// Two suites need this and neither can afford to guess: <c>FileIconAssetTests</c> (Prisc.Ui.Tests)
+    /// reaches for the shipped file-type SVGs and for Inter, and <c>BackgroundTileTests</c> (Prisc.VideoSDK.Tests)
     /// reads the background tiles' loop sheets. Both of those reads degrade silently and by design
     /// when there is no loader (a drawn fallback page in a substitute face; a tile that animates
     /// the wallpaper live), which would let either suite pass while covering none of the asset
-    /// path. It lives in its own file because a second copy of the reflection below is exactly the
+    /// path. It lives in its own file, compiled into both test projects, because a second copy of the reflection below is exactly the
     /// thing that would rot.
     /// </para>
     /// <para>

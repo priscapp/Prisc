@@ -37,6 +37,12 @@
     <ProjectReference Include="..\Prisc.VideoSDK\Prisc.VideoSDK.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- the test projects test internals against the real code: the video editor's (the timeline's
+         pure math, the persistence loader...) and the app's own (the hotkey host's seams, ...) -->
+    <InternalsVisibleTo Include="Prisc.VideoSDK.Tests" />
+    <InternalsVisibleTo Include="Prisc.Ui.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <!-- The macOS icon and entitlements are consumed by vpk pack (release.yml) from the repo
          tree, not at runtime, so keep them out of the embedded Avalonia resources. -->

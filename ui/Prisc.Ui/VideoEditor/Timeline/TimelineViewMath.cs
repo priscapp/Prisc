@@ -1,13 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Prisc.VideoSDK.Model;
 using Prisc.VideoSDK.Playback;
-
-// The timeline's pure math (this file, TimelineRowLayout, TimelineHitTester, the persistence
-// loader…) is unit-tested against the real production code by the SDK test project.
-[assembly: InternalsVisibleTo("Prisc.VideoSDK.Tests")]
 
 namespace Prisc.UI.VideoEditor.Timeline
 {

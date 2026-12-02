@@ -9,6 +9,7 @@
   <Project Path="ui/Prisc.Shared/Prisc.Shared.csproj" />
   <Project Path="ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj" />
   <Project Path="ui/Prisc.Ui/Prisc.Ui.csproj" />
+  <Project Path="ui/Prisc.Ui.Tests/Prisc.Ui.Tests.csproj" />
   <Project Path="ui/Prisc.Upload/Prisc.Upload.csproj" />
   <Project Path="ui/Prisc.VideoRender/Prisc.VideoRender.csproj" />
   <Project Path="ui/Prisc.VideoSDK/Prisc.VideoSDK.csproj" />

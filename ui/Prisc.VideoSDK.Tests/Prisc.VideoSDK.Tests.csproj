@@ -11,10 +11,6 @@
     <NoWarn>$(NoWarn);CA2007;xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <!-- headless Avalonia for the few controls tested as controls ([AvaloniaFact], see
-         HeadlessApp); every other test here is a plain [Fact] and never starts it, and never
-         runs alongside one (HeadlessApp.Collection) -->
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
@@ -26,8 +22,8 @@
          copied into the test bin, where it would shadow nothing useful. -->
     <ProjectReference Include="..\Prisc.VideoRender\Prisc.VideoRender.csproj"
                       ReferenceOutputAssembly="false" Private="false" />
-    <!-- For TimelineMathTests: Prisc.Ui exposes its internals to this project so the timeline's
-         pixel<->time and hit-test math is tested against the real production code. -->
+    <!-- The video editor's UI layer (timeline, inspector, gizmos), tested against the real code;
+         Prisc.Ui exposes its internals to this project. The app's other tests are Prisc.Ui.Tests. -->
     <ProjectReference Include="..\Prisc.Ui\Prisc.Ui.csproj" />
   </ItemGroup>
   <ItemGroup>
