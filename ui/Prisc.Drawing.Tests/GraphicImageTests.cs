@@ -392,7 +392,32 @@ namespace Prisc.Drawing.Tests
         }
 
         [AvaloniaFact]
-        public void CropMode_Escape_AfterACommittedDrag_RecordsTheRevert()
+        public void CropMode_RecordsNoStepsWhileOpen()
+        {
+            var dir = Directory.CreateTempSubdirectory();
+            try
+            {
+                var (canvas, img) = CropModeFixture(Path.Combine(dir.FullName, "img.png"));
+
+                // the crop-mode drags' own mouse-up commits
+                var steps = CountSteps(() =>
+                {
+                    canvas.AddCommandToHistory(false);
+                    img.Right = 30;
+                    canvas.AddCommandToHistory(false);
+                });
+
+                Assert.Equal(0, steps);
+                Assert.True(img.Editing);
+            }
+            finally
+            {
+                dir.Delete(true);
+            }
+        }
+
+        [AvaloniaFact]
+        public void CropMode_Escape_AfterDrags_LeavesNoStep()
         {
             var dir = Directory.CreateTempSubdirectory();
             try
@@ -402,9 +427,46 @@ namespace Prisc.Drawing.Tests
 
                 var steps = CountSteps(() => Assert.True(canvas.HandleToolKey(Key.Escape)));
 
-                Assert.Equal(1, steps);
+                Assert.Equal(0, steps);
                 Assert.Equal(0, img.Left);
                 Assert.Equal(0, img.Top);
+            }
+            finally
+            {
+                dir.Delete(true);
+            }
+        }
+
+        // undoing a crop made of several handle drags puts the uncropped image back in one step,
+        // rather than the whole bitmap squeezed into each drag's bounds in turn
+        [AvaloniaFact]
+        public void CropMode_UndoAfterSeveralDrags_RestoresTheUncroppedImage()
+        {
+            var dir = Directory.CreateTempSubdirectory();
+            try
+            {
+                var (canvas, img) = CropModeFixture(Path.Combine(dir.FullName, "img.png"));
+                canvas.AddCommandToHistory(false);
+                img.Right = 30;
+                canvas.AddCommandToHistory(false);
+                img.Bottom = 15;
+                canvas.AddCommandToHistory(false);
+
+                Assert.True(canvas.HandleToolKey(Key.Enter));
+                Assert.Equal(new PixelRect(10, 5, 20, 10), img.Crop);
+
+                canvas.Undo();
+
+                var restored = Assert.IsType<GraphicImage>(Assert.Single(canvas.GraphicsList));
+                Assert.True(restored.Crop.IsEmptyRect());
+                Assert.Equal(new Rect(0, 0, 40, 20), new Rect(restored.Left, restored.Top, restored.Right - restored.Left, restored.Bottom - restored.Top));
+                Assert.False(restored.Editing);
+
+                canvas.Redo();
+
+                var redone = Assert.IsType<GraphicImage>(Assert.Single(canvas.GraphicsList));
+                Assert.Equal(new PixelRect(10, 5, 20, 10), redone.Crop);
+                Assert.Equal(new Rect(10, 5, 20, 10), new Rect(redone.Left, redone.Top, redone.Right - redone.Left, redone.Bottom - redone.Top));
             }
             finally
             {

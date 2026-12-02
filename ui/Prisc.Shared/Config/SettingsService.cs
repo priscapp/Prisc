@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -87,9 +88,14 @@ namespace Prisc.Config
                 // from 17f73f7d stored the built-ins here, and the binder adds a file's list items
                 // to the list the property already holds without going through the setter. The
                 // key is literal: it is the file's, which the property's rename did not change.
+                // A null (or empty) entry is skipped here: the binder reads it as an empty section
+                // and would make it a default preset with a fresh id, past the setter's null filter.
                 var presets = config.GetSection(nameof(SettingsRoot.Editor) + ":ImageSavePresets");
                 if (presets.Exists())
-                    settings.Editor.CustomImageSavePresets = presets.Get<List<ImageSavePreset>>();
+                    settings.Editor.CustomImageSavePresets = presets.GetChildren()
+                        .Where(entry => entry.GetChildren().Any())
+                        .Select(entry => entry.Get<ImageSavePreset>())
+                        .ToList();
 
                 // a Copy default that names no preset is Maximum quality, which Copy falls back to
                 // anyway: 17f73f7d kept the id of a preset deleted since, which would otherwise

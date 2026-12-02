@@ -2448,7 +2448,8 @@ namespace Prisc.VideoSDK.Editing
         /// <summary>
         /// Starts a voice take at <paramref name="startTicks"/> (project time) and decides its
         /// row now: the row the last take of this session landed on, when it still exists and no
-        /// clip on it covers the start instant; otherwise a new audio row named
+        /// clip on it covers the start instant (a start within a frame of the end of a clip there
+        /// moves to that end, see <see cref="ResumeAfterLastTake"/>); otherwise a new audio row named
         /// <see cref="VoiceTrackName"/> at the bottom of the timeline, created undoably (one
         /// <see cref="RecordVoiceLabel"/> entry, which the finish shares). Publishes the
         /// <see cref="VoiceTakeGhost"/> on that row with zero length. Refused (throws) while
@@ -2461,7 +2462,7 @@ namespace Prisc.VideoSDK.Editing
             if (_gesture != null)
                 throw new InvalidOperationException($"Gesture '{_gesture.Label}' is still in progress.");
 
-            startTicks = Math.Max(0, startTicks);
+            startTicks = ResumeAfterLastTake(Project, Math.Max(0, startTicks));
             var track = FindReusableVoiceTrack(Project, startTicks);
             UndoEntry entry = null;
             List<UndoEntry> redoBefore = null;
@@ -2620,6 +2621,31 @@ namespace Prisc.VideoSDK.Editing
         /// elapsed real time is laid onto the project through the warp from its start.</summary>
         private static long VoiceTakeDuration(TimeWarp warp, long startTicks, long elapsedOutputTicks) =>
             Math.Max(0, warp.ProjectEndOf(startTicks, Math.Max(0, elapsedOutputTicks)) - startTicks);
+
+        /// <summary>
+        /// A start less than one frame before the end of a clip on the last take's row moves to
+        /// that end, so a take recorded straight after another continues on its row. The player
+        /// parks a paused playhead on a frame of the footage, so the re-seek to a finished take's
+        /// end lands up to a frame early, inside the take, which would otherwise send the next
+        /// take to a new row. The frame is the material's (<see cref="GetNativeFrameRate"/>, which
+        /// the paused position follows), else the output's.
+        /// </summary>
+        private long ResumeAfterLastTake(Project project, long startTicks)
+        {
+            if (_lastVoiceTrackId is not Guid id)
+                return startTicks;
+
+            var covering = project.Items.FirstOrDefault(i => i.TrackId == id && i.Covers(startTicks));
+            if (covering == null)
+                return startTicks;
+
+            var (num, den) = GetNativeFrameRate(project) ?? (project.Output.FpsNum, project.Output.FpsDen);
+            if (num <= 0 || den <= 0)
+                return startTicks;
+
+            var frameTicks = TimeSpan.TicksPerSecond * den / num;
+            return covering.TimelineEndTicks - startTicks < frameTicks ? covering.TimelineEndTicks : startTicks;
+        }
 
         /// <summary>The row the last take landed on, when it is still an audio row of the
         /// project and no clip on it covers <paramref name="startTicks"/>; null otherwise (a

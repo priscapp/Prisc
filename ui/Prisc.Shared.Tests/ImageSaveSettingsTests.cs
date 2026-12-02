@@ -148,6 +148,22 @@ namespace Prisc.Shared.Tests
         }
 
         [Fact]
+        public void Load_NullAndEmptyEntries_AreDropped()
+        {
+            // a hand-edited file: the binder reads null and {} as empty sections, which must not
+            // turn into an "Untitled" preset with a fresh id
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            WriteFile("{ \"ImageSavePresets\": [ null, " + PresetJson(first, "First", "WebP") + ", {}, " +
+                      PresetJson(second, "Second", "Jpeg") + ", null ] }");
+
+            var loaded = SettingsService.Load(_path).Editor;
+
+            Assert.Equal(new[] { first, second }, loaded.CustomImageSavePresets.Select(p => p.Id));
+            Assert.Equal(new[] { "First", "Second" }, loaded.CustomImageSavePresets.Select(p => p.Name));
+        }
+
+        [Fact]
         public void Save_AfterMigration_OmitsDefaultSavePresetIdAndSeeds()
         {
             var custom = Guid.NewGuid();

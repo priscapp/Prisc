@@ -2394,7 +2394,21 @@ namespace Prisc.Drawing
             // steps mid-restore
             if (_syncingState)
                 return;
+            // a crop is one step: the handle drags inside crop mode change the bounds but not
+            // the Crop, and a snapshot of that half-done state restores (outside crop mode) as
+            // the whole bitmap squeezed into the dragged bounds. GraphicImage.EndCrop commits
+            // once crop mode has closed, taking every drag with it.
+            if (IsCropOpen())
+                return;
             _undoManager.AddCommandStep(mergable);
+        }
+
+        private bool IsCropOpen()
+        {
+            foreach (var g in GraphicsList.SelectedItems)
+                if (g is GraphicImage { Editing: true })
+                    return true;
+            return false;
         }
 
         /// <summary>
