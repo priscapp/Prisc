@@ -237,12 +237,9 @@ namespace Prisc.UI
         private void BindRecordingMode()
         {
             var recording = SettingsRoot.Current.Recording;
-            NewVideoButton.Bind(IsVisibleProperty, new Binding(nameof(SettingsRecording.IsEnabled)) { Source = recording });
-            NewImageButton.Bind(Grid.ColumnSpanProperty, new Binding(nameof(SettingsRecording.IsEnabled))
-            {
-                Source = recording,
-                Converter = new FuncValueConverter<bool, int>(enabled => enabled ? 1 : 3),
-            });
+            NewVideoButton.Bind(IsVisibleProperty, CompiledBinding.Create<SettingsRecording, bool>(r => r.IsEnabled, source: recording));
+            NewImageButton.Bind(Grid.ColumnSpanProperty, CompiledBinding.Create<SettingsRecording, bool>(r => r.IsEnabled, source: recording,
+                converter: new FuncValueConverter<bool, int>(enabled => enabled ? 1 : 3)));
         }
 
         private void OnHotkeyPropertyChanged(object sender, PropertyChangedEventArgs e)

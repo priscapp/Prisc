@@ -73,13 +73,13 @@ namespace Prisc.UI.Controls
             // Items can be bound straight through — only the selection needs arbitrating.
             if (_compact != null)
             {
-                _compact.Bind(CompactDropDown.ItemsSourceProperty, new Binding(nameof(ItemsSource)) { Source = this });
+                _compact[!CompactDropDown.ItemsSourceProperty] = this[!ItemsSourceProperty];
                 _compact.PropertyChanged += OnCompactPropertyChanged;
             }
 
             if (_modern != null)
             {
-                _modern.Bind(ItemsControl.ItemsSourceProperty, new Binding(nameof(ItemsSource)) { Source = this });
+                _modern[!ItemsControl.ItemsSourceProperty] = this[!ItemsSourceProperty];
                 _modern.SelectionChanged += OnModernSelectionChanged;
             }
 

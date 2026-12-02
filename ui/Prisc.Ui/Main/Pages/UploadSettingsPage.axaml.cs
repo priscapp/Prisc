@@ -43,8 +43,8 @@ namespace Prisc.UI.Pages
             // and the header's import/export strip all describe uploads that cannot happen. Bindings
             // rather than a PropertyChanged subscription: the settings object outlives every
             // settings window, and a binding to it is held weakly.
-            Body.Bind(IsVisibleProperty, new Binding(nameof(SettingsUpload.IsEnabled)) { Source = SettingsRoot.Current.Uploads });
-            _transferBar.Bind(IsVisibleProperty, new Binding(nameof(SettingsUpload.IsEnabled)) { Source = SettingsRoot.Current.Uploads });
+            Body.Bind(IsVisibleProperty, CompiledBinding.Create<SettingsUpload, bool>(u => u.IsEnabled, source: SettingsRoot.Current.Uploads));
+            _transferBar.Bind(IsVisibleProperty, CompiledBinding.Create<SettingsUpload, bool>(u => u.IsEnabled, source: SettingsRoot.Current.Uploads));
 
             InitializeContextMenu();
 
@@ -71,11 +71,8 @@ namespace Prisc.UI.Pages
             // the setting still lives in SettingsGeneral (that is where it is persisted), so the
             // box is bound explicitly rather than through this page's DataContext.
             ContextMenuCheck.Bind(CheckBox.IsCheckedProperty,
-                                  new Binding(nameof(SettingsGeneral.RegisterExplorerContextMenu))
-                                  {
-                                      Source = SettingsRoot.Current.General,
-                                      Mode = BindingMode.TwoWay,
-                                  });
+                                  CompiledBinding.Create<SettingsGeneral, bool>(g => g.RegisterExplorerContextMenu,
+                                      source: SettingsRoot.Current.General, mode: BindingMode.TwoWay));
 
             if (!OperatingSystem.IsWindows())
             {

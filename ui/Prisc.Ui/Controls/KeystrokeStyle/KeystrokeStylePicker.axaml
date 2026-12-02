@@ -4,7 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:colors="clr-namespace:Prisc.UI.Dialogs.ColorPicker"
     xmlns:controls="clr-namespace:Prisc.UI.Controls"
-    xmlns:prisc="clr-namespace:Prisc">
+    xmlns:prisc="clr-namespace:Prisc"
+    x:DataType="controls:KeystrokeStyleEditor">
 
     <!--  The keystroke overlay's look, for any host: the 2x2 style tiles, the theme tiles (presets
           only) and the custom editor (custom only). DataContext is a KeystrokeStyleEditor; the host
@@ -210,6 +211,7 @@
                 Background="Transparent"
                 BorderThickness="0"
                 ItemContainerTheme="{StaticResource KeystrokePickerTile}"
+                ItemsSource="{x:Static controls:KeystrokeStyleEditor.StyleOptions}"
                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
                 SelectedItem="{Binding SelectedStyle, Mode=TwoWay}"
                 SelectionMode="Single,AlwaysSelected">
@@ -219,17 +221,17 @@
                     </ItemsPanelTemplate>
                 </ListBox.ItemsPanel>
                 <ListBox.ItemTemplate>
-                    <DataTemplate>
+                    <DataTemplate DataType="controls:KeystrokeStyleOption">
                         <StackPanel
                             Margin="5,5,5,4"
                             Spacing="4"
                             ToolTip.Tip="{Binding Label}">
                             <controls:KeystrokeStylePreview
                                 Height="48"
-                                CustomLook="{Binding $parent[ListBox].DataContext.CustomTileLook}"
+                                CustomLook="{Binding $parent[ListBox].((controls:KeystrokeStyleEditor)DataContext).CustomTileLook}"
                                 Sample="Style"
                                 StyleName="{Binding Value}"
-                                ThemeName="{Binding $parent[ListBox].DataContext.Theme}" />
+                                ThemeName="{Binding $parent[ListBox].((controls:KeystrokeStyleEditor)DataContext).Theme}" />
                             <TextBlock
                                 HorizontalAlignment="Center"
                                 Classes="ksTile"
@@ -253,6 +255,7 @@
                     Background="Transparent"
                     BorderThickness="0"
                     ItemContainerTheme="{StaticResource KeystrokePickerTile}"
+                    ItemsSource="{x:Static controls:KeystrokeStyleEditor.ThemeOptions}"
                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
                     SelectedItem="{Binding SelectedTheme, Mode=TwoWay}"
                     SelectionMode="Single,AlwaysSelected">
@@ -262,7 +265,7 @@
                         </ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
-                        <DataTemplate>
+                        <DataTemplate DataType="controls:KeystrokeStyleOption">
                             <StackPanel
                                 Margin="4,4,4,3"
                                 Spacing="3"
@@ -270,7 +273,7 @@
                                 <controls:KeystrokeStylePreview
                                     Height="28"
                                     Sample="Theme"
-                                    StyleName="{Binding $parent[ListBox].DataContext.PresetStyle}"
+                                    StyleName="{Binding $parent[ListBox].((controls:KeystrokeStyleEditor)DataContext).PresetStyle}"
                                     ThemeName="{Binding Value}" />
                                 <TextBlock
                                     HorizontalAlignment="Center"

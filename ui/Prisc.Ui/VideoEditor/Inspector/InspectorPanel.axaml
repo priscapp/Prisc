@@ -5,7 +5,8 @@
     xmlns:colors="clr-namespace:Prisc.UI.Dialogs.ColorPicker"
     xmlns:controls="clr-namespace:Prisc.UI.Controls"
     xmlns:insp="clr-namespace:Prisc.UI.VideoEditor.Inspector"
-    xmlns:ve="clr-namespace:Prisc.UI.VideoEditor">
+    xmlns:ve="clr-namespace:Prisc.UI.VideoEditor"
+    x:DataType="insp:SelectedItemViewModel">
 
     <UserControl.Resources>
         <!--  the render button's determinate progress arc (see ToolButton.axaml), reused by the
@@ -780,7 +781,7 @@
                             <controls:ResetDefaultButton x:Name="dotSpeed" CurrentValue="{Binding SpeedChoice, Mode=TwoWay}" />
                         </Panel>
                         <TextBlock Classes="label" Text="Speed" />
-                        <controls:ThemedDropDown x:Name="ddSpeed" SelectedItem="{Binding SpeedChoice, Mode=TwoWay}" />
+                        <controls:ThemedDropDown x:Name="ddSpeed" ItemsSource="{x:Static insp:SelectedItemViewModel.SpeedOptions}" SelectedItem="{Binding SpeedChoice, Mode=TwoWay}" />
                     </DockPanel>
                     <!--  indented to the label column, like the analysis note in AUDIO  -->
                     <TextBlock
@@ -1315,11 +1316,10 @@
                     </DockPanel>
 
                     <!--  a wide swatch over its name, not the cursor tiles' 22px icon beside it:
-                          a wallpaper is a field, and a square crop of one says nothing. The
-                          ItemsSource is assigned in code-behind, like the cursor style list and
-                          for the same reason (compiled bindings are off, there is no x:DataType).  -->
+                          a wallpaper is a field, and a square crop of one says nothing.  -->
                     <ListBox
                         x:Name="listBackgroundStyle"
+                        ItemsSource="{x:Static insp:SelectedItemViewModel.BackgroundStyleOptions}"
                         AutoScrollToSelectedItem="False"
                         Margin="0,0,-4,-4"
                         Padding="0"
@@ -1334,7 +1334,7 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate DataType="insp:SelectedItemViewModel+NamedOption">
                                 <StackPanel
                                     Margin="6,5,6,5"
                                     Spacing="5"
@@ -1350,7 +1350,7 @@
                                               item: only the solid style reads it, and its tile is
                                               a preview of what that pick would draw  -->
                                         <insp:BackgroundStylePreview
-                                            Color="{Binding $parent[ListBox].DataContext.BackgroundColorHex}"
+                                            Color="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).BackgroundColorHex}"
                                             StyleName="{Binding Value}" />
                                     </Border>
                                     <TextBlock
@@ -1430,7 +1430,7 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate DataType="insp:SelectedItemViewModel+NamedOption">
                                 <StackPanel
                                     Margin="6,5,6,5"
                                     Spacing="5"
@@ -1443,7 +1443,7 @@
                                               own DataContext, the theme off the item  -->
                                         <insp:BackgroundStylePreview
                                             Still="True"
-                                            StyleName="{Binding $parent[ListBox].DataContext.BackgroundStyle.Value}"
+                                            StyleName="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).BackgroundStyle.Value}"
                                             ThemeName="{Binding Value}" />
                                     </Border>
                                     <TextBlock
@@ -1610,7 +1610,7 @@
                             <controls:ResetDefaultButton x:Name="dotSpeedTarget" CurrentValue="{Binding SpeedTarget, Mode=TwoWay}" />
                         </Panel>
                         <TextBlock Classes="label" Text="Target" />
-                        <controls:ThemedDropDown x:Name="ddSpeedTarget" SelectedItem="{Binding SpeedTarget, Mode=TwoWay}" />
+                        <controls:ThemedDropDown x:Name="ddSpeedTarget" ItemsSource="{x:Static insp:SelectedItemViewModel.SpeedTargetOptions}" SelectedItem="{Binding SpeedTarget, Mode=TwoWay}" />
                     </DockPanel>
 
                     <!--  time-stretch the audio under the item so pitch stays put; off resamples
@@ -1721,10 +1721,10 @@
 
                     <!--  each tile draws its kind through the composer's own ShapeRenderer in the
                           item's current colors, dash and fill, so the row reads as "this shape in
-                          your style". The style comes off the panel, the kind off the tile's item.
-                          ItemsSource is assigned in code-behind, like the other pickers'.  -->
+                          your style". The style comes off the panel, the kind off the tile's item.  -->
                     <ListBox
                         x:Name="listShapeKind"
+                        ItemsSource="{x:Static insp:SelectedItemViewModel.ShapeKindOptions}"
                         IsEnabled="{Binding PlacementEditable}"
                         AutoScrollToSelectedItem="False"
                         Margin="0,0,-4,-4"
@@ -1740,7 +1740,7 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate DataType="insp:SelectedItemViewModel+ShapeKindOption">
                                 <StackPanel
                                     Margin="0,6"
                                     HorizontalAlignment="Center"
@@ -1751,16 +1751,16 @@
                                         Width="28"
                                         Height="22"
                                         HorizontalAlignment="Center"
-                                        CornerRadius="{Binding $parent[ListBox].DataContext.ShapeCornerRadius}"
-                                        Dash="{Binding $parent[ListBox].DataContext.ShapeDash}"
-                                        Fill="{Binding $parent[ListBox].DataContext.ShapeFill}"
-                                        FillColor="{Binding $parent[ListBox].DataContext.ShapeFillColorHex}"
+                                        CornerRadius="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeCornerRadius}"
+                                        Dash="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeDash}"
+                                        Fill="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeFill}"
+                                        FillColor="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeFillColorHex}"
                                         Kind="{Binding Value}"
-                                        PolygonSides="{Binding $parent[ListBox].DataContext.ShapePolygonSides}"
-                                        StarInnerRatio="{Binding $parent[ListBox].DataContext.ShapeStarInnerRatio}"
-                                        StarPoints="{Binding $parent[ListBox].DataContext.ShapeStarPoints}"
-                                        StrokeColor="{Binding $parent[ListBox].DataContext.ShapeStrokeColorHex}"
-                                        StrokeWidth="{Binding $parent[ListBox].DataContext.ShapeStrokeWidth}" />
+                                        PolygonSides="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapePolygonSides}"
+                                        StarInnerRatio="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeStarInnerRatio}"
+                                        StarPoints="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeStarPoints}"
+                                        StrokeColor="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeStrokeColorHex}"
+                                        StrokeWidth="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).ShapeStrokeWidth}" />
                                     <TextBlock
                                         Classes="tileText"
                                         HorizontalAlignment="Center"
@@ -2024,6 +2024,7 @@
                           they are the style, and the shape picker sets the precedent.  -->
                     <ListBox
                         x:Name="listCursorStyle"
+                        ItemsSource="{x:Static insp:SelectedItemViewModel.CursorStyleOptions}"
                         AutoScrollToSelectedItem="False"
                         Margin="0,0,-4,-4"
                         Padding="0"
@@ -2038,7 +2039,7 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate DataType="insp:SelectedItemViewModel+NamedOption">
                                 <!--  the shape tiles' own inner metrics (MaskShapeTile): icon 22
                                       wide, 8 to the label, 10 in from the tile's left edge  -->
                                 <StackPanel
@@ -2051,7 +2052,7 @@
                                         Width="22"
                                         Height="22"
                                         VerticalAlignment="Center"
-                                        CapturePath="{Binding $parent[ListBox].DataContext.CursorCapturePath}"
+                                        CapturePath="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorCapturePath}"
                                         StyleName="{Binding Value}" />
                                     <TextBlock
                                         Classes="tileText"
@@ -2103,8 +2104,8 @@
                                         Width="22"
                                         Height="22"
                                         VerticalAlignment="Center"
-                                        CapturePath="{Binding $parent[ListBox].DataContext.CursorCapturePath}"
-                                        StyleName="{Binding $parent[ListBox].DataContext.CursorStyle.Value}"
+                                        CapturePath="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorCapturePath}"
+                                        StyleName="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorStyle.Value}"
                                         VariantName="{Binding Value}" />
                                     <TextBlock
                                         Classes="tileText"
@@ -2128,6 +2129,7 @@
                           finished video.  -->
                     <ListBox
                         x:Name="listCursorClick"
+                        ItemsSource="{x:Static insp:SelectedItemViewModel.ClickAnimationOptions}"
                         AutoScrollToSelectedItem="False"
                         Margin="0,0,-4,-4"
                         Padding="0"
@@ -2142,7 +2144,7 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate DataType="insp:SelectedItemViewModel+NamedOption">
                                 <StackPanel
                                     Margin="0,6"
                                     HorizontalAlignment="Center"
@@ -2153,12 +2155,12 @@
                                         Width="30"
                                         Height="30"
                                         HorizontalAlignment="Center"
-                                        AnimationSpeed="{Binding $parent[ListBox].DataContext.CursorAnimationSpeed}"
+                                        AnimationSpeed="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorAnimationSpeed}"
                                         Animation="{Binding Value}"
-                                        ClickSize="{Binding $parent[ListBox].DataContext.CursorClickSize}"
-                                        ColorArgb="{Binding $parent[ListBox].DataContext.CursorClickColor}"
-                                        FillOpacity="{Binding $parent[ListBox].DataContext.CursorFillOpacity}"
-                                        HoldSize="{Binding $parent[ListBox].DataContext.CursorHoldSize}" />
+                                        ClickSize="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorClickSize}"
+                                        ColorArgb="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorClickColor}"
+                                        FillOpacity="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorFillOpacity}"
+                                        HoldSize="{Binding $parent[ListBox].((insp:SelectedItemViewModel)DataContext).CursorHoldSize}" />
                                     <TextBlock
                                         Classes="tileText"
                                         HorizontalAlignment="Center"
@@ -2283,7 +2285,7 @@
                             <controls:ResetDefaultButton x:Name="dotKeyFilter" CurrentValue="{Binding KeyboardFilter, Mode=TwoWay}" />
                         </Panel>
                         <TextBlock Classes="label" Text="Filter" />
-                        <controls:ThemedDropDown x:Name="ddKeyFilter" SelectedItem="{Binding KeyboardFilter, Mode=TwoWay}" />
+                        <controls:ThemedDropDown x:Name="ddKeyFilter" ItemsSource="{x:Static insp:SelectedItemViewModel.KeystrokeFilterOptions}" SelectedItem="{Binding KeyboardFilter, Mode=TwoWay}" />
                     </DockPanel>
 
                     <DockPanel Classes="row">

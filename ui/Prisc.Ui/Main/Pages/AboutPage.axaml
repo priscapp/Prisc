@@ -1,8 +1,11 @@
 <UserControl
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:config="using:Prisc.Config"
     xmlns:controls="using:Prisc.UI.Controls"
-    x:Class="Prisc.UI.Pages.AboutPage">
+    xmlns:pages="using:Prisc.UI.Pages"
+    x:Class="Prisc.UI.Pages.AboutPage"
+    x:DataType="pages:AboutPageViewModel">
 
     <UserControl.Styles>
         <!-- Flat, full-width clickable row for a single open-source dependency. UserControl-level
@@ -67,6 +70,7 @@
                  code-behind), where the update options are persisted. The version itself is the
                  line above, so the group does not repeat it. -->
             <HeaderedContentControl x:Name="UpdatesGroup"
+                                    x:DataType="config:SettingsGeneral"
                                     Header="Updates"
                                     Margin="0,8"
                                     Theme="{StaticResource GroupBox}">
@@ -138,12 +142,12 @@
                  Assets/credits.json — regenerate with tools/gen-credits.sh. -->
             <ItemsControl ItemsSource="{Binding Sections}">
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate>
+                    <DataTemplate DataType="pages:CreditsSection">
                         <StackPanel Margin="0,8,0,0">
                             <TextBlock Classes="Base" Margin="0,0,0,2" Text="{Binding Title}" />
                             <ItemsControl ItemsSource="{Binding Items}">
                                 <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
+                                    <DataTemplate DataType="pages:CreditsItem">
                                         <Button Classes="CreditRow" Command="{Binding OpenCommand}">
                                             <Grid ColumnDefinitions="*,Auto">
                                                 <StackPanel Grid.Column="0"

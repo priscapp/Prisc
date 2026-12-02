@@ -19,9 +19,9 @@ namespace Prisc.UI.VideoEditor.Inspector
     /// property. The panel binds to the view model (the window assigns it as this control's
     /// DataContext) — never to the session or the model, which the view model exists to mediate.
     ///
-    /// The enum drop-downs are filled here rather than in XAML: the project builds with compiled
-    /// bindings off and no x:DataType, so an <c>{x:Static}</c>-free code-behind assignment is the
-    /// simplest thing that keeps the values and the bound property the same type. The font button
+    /// The enum drop-downs are filled here rather than in XAML (XAML has no markup for
+    /// <see cref="Enum.GetValues{TEnum}()"/>), as are the transition and background theme lists,
+    /// which follow the selection; the fixed option lists are <c>{x:Static}</c> in XAML. The font button
     /// and color well are also driven from here — one previews its own typeface and the other
     /// needs a string→brush conversion, and both open pickers, which is imperative territory
     /// either way.
@@ -57,13 +57,6 @@ namespace Prisc.UI.VideoEditor.Inspector
             comboRampExitEasing.ItemsSource = Enum.GetValues<TransitionEasing>();
             comboObscureKind.ItemsSource = Enum.GetValues<ObscureKind>();
             comboShapeDash.ItemsSource = Enum.GetValues<ShapeDash>();
-            ddSpeed.ItemsSource = SelectedItemViewModel.SpeedOptions;
-            ddSpeedTarget.ItemsSource = SelectedItemViewModel.SpeedTargetOptions;
-            ddKeyFilter.ItemsSource = SelectedItemViewModel.KeystrokeFilterOptions;
-            listCursorStyle.ItemsSource = SelectedItemViewModel.CursorStyleOptions;
-            listCursorClick.ItemsSource = SelectedItemViewModel.ClickAnimationOptions;
-            listBackgroundStyle.ItemsSource = SelectedItemViewModel.BackgroundStyleOptions;
-            listShapeKind.ItemsSource = SelectedItemViewModel.ShapeKindOptions;
             // the theme row's tiles and its pick are both driven from RefreshBackgroundThemes
             // rather than bound; the user's own pick comes back through here. Guarded, because
             // every programmatic swap raises this too and an unguarded write-back would store a
