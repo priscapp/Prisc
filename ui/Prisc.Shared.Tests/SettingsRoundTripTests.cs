@@ -321,6 +321,20 @@ namespace Prisc.Shared.Tests
         }
 
         [Fact]
+        public void ZoomSampling_DefaultsToSmooth_AndRoundTrips()
+        {
+            Assert.Equal(ZoomSampling.Smooth, SettingsService.Load(_path).Editor.ZoomSampling);
+
+            var original = new SettingsRoot();
+            original.Editor.ZoomSampling = ZoomSampling.Sharp;
+
+            SettingsService.Save(original, _path);
+            var loaded = SettingsService.Load(_path);
+
+            Assert.Equal(ZoomSampling.Sharp, loaded.Editor.ZoomSampling);
+        }
+
+        [Fact]
         public void RecordingOutput_DefaultsToTheVideosFolder_AndRoundTrips()
         {
             // issue #50: recordings used to land in a non-configurable file inside the session

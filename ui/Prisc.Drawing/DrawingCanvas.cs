@@ -131,6 +131,9 @@ namespace Prisc.Drawing
         public static readonly StyledProperty<bool> IsOverlayModeProperty =
             AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(IsOverlayMode));
 
+        public static readonly StyledProperty<ZoomSampling> ZoomSamplingProperty =
+            AvaloniaProperty.Register<DrawingCanvas, ZoomSampling>(nameof(ZoomSampling));
+
         public ToolType Tool
         {
             get => GetValue(ToolProperty);
@@ -141,6 +144,14 @@ namespace Prisc.Drawing
         {
             get => GetValue(ArtworkBackgroundProperty);
             set => SetValue(ArtworkBackgroundProperty, value);
+        }
+
+        /// <summary>How bitmaps are sampled when the zoom magnifies them (see
+        /// <see cref="ApplyZoomSampling"/>).</summary>
+        public ZoomSampling ZoomSampling
+        {
+            get => GetValue(ZoomSamplingProperty);
+            set => SetValue(ZoomSamplingProperty, value);
         }
 
         public double LineWidth
@@ -841,6 +852,8 @@ namespace Prisc.Drawing
             }
             else if (change.Property == IsOverlayModeProperty)
                 OnOverlayModeChanged(change.GetNewValue<bool>());
+            else if (change.Property == ZoomSamplingProperty)
+                ApplyZoomSampling();
 
             // the brush and highlighter cursors are drawn at the stroke's on-screen size
             if ((change.Property == ContentScaleProperty || change.Property == LineWidthProperty)
@@ -2168,7 +2181,7 @@ namespace Prisc.Drawing
             }
         }
 
-        private const double MaxZoom = 10;
+        private const double MaxZoom = 20;
         private static readonly double[] _zoomStops = { 0.1, 0.25, 0.50, 0.75, 1, 1.5, 2, 3 };
 
         /// <summary>The zoom one wheel notch away in <paramref name="direction"/>, or 0 when the
@@ -2584,6 +2597,25 @@ namespace Prisc.Drawing
 
             // ui controls (resize handles) scale with canvas zoom + dpi
             GraphicsList.Dpi = CanvasUiElementScale;
+
+            ApplyZoomSampling();
+        }
+
+        /// <summary>
+        /// Sets how every bitmap in the canvas is sampled for the current zoom. Set on the canvas
+        /// itself, it reaches the graphics drawn inside it: Avalonia merges render options outer
+        /// first, so an Unspecified child keeps this value. <see cref="ContentScale"/> is device
+        /// pixels per image pixel (the DPI is undone in <see cref="UpdateScaleTransform"/>), so
+        /// above 1 the image is magnified. Nearest-neighbor applies only then; below 1 it would drop
+        /// pixels, so Unspecified (bilinear) stays.
+        /// </summary>
+        private void ApplyZoomSampling()
+        {
+            var mode = ZoomSampling == ZoomSampling.Sharp && ContentScale > 1
+                ? BitmapInterpolationMode.None
+                : BitmapInterpolationMode.Unspecified;
+            if (RenderOptions.GetBitmapInterpolationMode(this) != mode)
+                RenderOptions.SetBitmapInterpolationMode(this, mode);
         }
 
         private void InitializeZoom()
