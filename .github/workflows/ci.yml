@@ -21,7 +21,6 @@ name: CI
 #   rust-test                                  cargo test of the app crates (no needs)
 #   dotnet-test                                prisc_interop build checks, Interop/Shared/Drawing/Ipc
 #                                              dotnet tests, interop probe (no needs)
-#   gui-test        hosted macOS: the tests that need a desktop session (no needs)
 #   test-video      needs recorder             runs even if it fails; the FFmpeg tests then skip;
 #                                              GPU on WARP (Windows) against tools/warp-baseline.txt
 #   package         needs recorder, rust, ui   -> prisc-<rid>
@@ -93,8 +92,8 @@ jobs:
   # The Rust gate is three jobs per OS that run side by side: lint (fmt, clippy, the crate
   # boundaries), rust-test (cargo test) and dotnet-test (the interop library build checks, the
   # dotnet suites and the probe). Checks whose result does not depend on the OS run on Windows only.
-  # The self-hosted macOS runners have no desktop session, so the tests that need one (hooks,
-  # windows) run in gui-test on a GitHub-hosted mac instead.
+  # The self-hosted macOS pool runs each job in its own VM with a desktop session, so the tests
+  # that need one (hooks, windows) run there as they do on Windows.
   #
   # Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
   # repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
@@ -233,11 +232,8 @@ jobs:
           cargo test -p prisc_platform
           # Fails on a stale, missing or orphaned generated file and on any prisc_interop crate rule.
           cargo test -p prisc_codegen
-
-      # Real hooks and windows: on macOS these need a desktop session, so gui-test runs them there.
-      - name: Tests (desktop session)
-        if: runner.os == 'Windows'
-        run: |
+          # Real hooks and windows, so these need a desktop session. prisc_interop includes the
+          # harness = false main_thread_* targets, which run on the real main thread on macOS.
           cargo test -p prisc_hotkeys
           cargo test -p prisc_interop
 
@@ -303,22 +299,19 @@ jobs:
 
       # Prisc.VideoSDK.Tests runs in test-video, which waits for this run's recorder payload.
       # PRISC_INTEROP_REQUIRED turns a missing or stale library into a failure instead of a skip.
-      # Prisc.Interop.Tests starts real hooks, so on macOS it runs in gui-test.
       - name: dotnet tests
         env:
           PRISC_INTEROP_REQUIRED: "1"
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj -c Release --nologo
-          fi
+          dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj -c Release --nologo
           dotnet test ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj -c Release --nologo
           dotnet test ui/Prisc.Drawing.Tests/Prisc.Drawing.Tests.csproj -c Release --nologo
           dotnet test ui/Prisc.Ipc.Tests/Prisc.Ipc.Tests.csproj -c Release --nologo
 
       # tools/ci/interop-probe.sh: every C# facade and wrapper once in the real app. Runs even when
-      # an earlier test step failed, so every run yields the probe JSON. On macOS it runs in gui-test.
+      # an earlier test step failed, so every run yields the probe JSON.
       - name: Interop probe smoke
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
           PRISC_INTEROP_REQUIRED: "1"
@@ -326,69 +319,10 @@ jobs:
         run: tools/ci/interop-probe.sh
 
       - name: Upload interop probe results
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: interop-probe-${{ matrix.os }}
-          path: probe-out/probe.json
-          if-no-files-found: warn
-
-  # The macOS tests that need a desktop session (a WindowServer connection, Accessibility and
-  # Input Monitoring), which the self-hosted pool has not got: prisc_hotkeys' event taps,
-  # prisc_interop's hooks and main-thread AppKit windows, Prisc.Interop.Tests and the interop
-  # probe. A GitHub-hosted mac has all of it. Windows runs the same tests in rust-test and
-  # dotnet-test.
-  gui-test:
-    name: gui-test (macos)
-    runs-on: macos-15
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    env:
-      PRISC_INTEROP_REQUIRED: "1"
-      PRISC_DISABLE_TELEMETRY: "1"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # nbgv needs full history to compute the version height.
-          fetch-depth: 0
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Install .NET SDK
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-
-      # Includes prisc_interop's harness = false main_thread_* targets, which run on the real main thread.
-      - name: Rust tests
-        run: |
-          cargo test -p prisc_hotkeys
-          cargo test -p prisc_interop
-
-      - name: dotnet tests
-        run: |
-          cargo build -p prisc_interop
-          dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj -c Release --nologo
-
-      - name: Interop probe smoke
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: tools/ci/interop-probe.sh
-
-      - name: Upload interop probe results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: interop-probe-macos
+          name: interop-probe-${{ matrix.name }}
           path: probe-out/probe.json
           if-no-files-found: warn
 
