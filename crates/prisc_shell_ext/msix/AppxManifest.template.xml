@@ -55,7 +55,11 @@
       not. That is why the shell extension launches Prisc.Ui.exe through Explorer's own shell
       object instead, and why Prisc.Ui, started packaged by Open With, relaunches itself the same
       way (prisc_platform::launch, priscapp/Prisc#83).
-      DisplayName and Square44x44Logo are what the Open With list shows for this app.
+      DisplayName and Square44x44Logo are what the Open With list shows for this app. Explorer
+      reads the logos from the external location (the install root, where SparsePackageManager
+      copies Assets\ and resources.pri out of this package), and resources.pri, built in
+      build-rust.yml, indexes the logo's targetsize variants (make_logos.py) so small sizes are
+      drawn from the app icon's own frames instead of a shrunken 44 px image.
     -->
     <Application Id="Prisc" Executable="Prisc.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Prisc"
@@ -68,62 +72,26 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Prisc Shell Extension">
-              <!-- one class per verb; both live in the same dll (com_server.rs VERBS) -->
+              <!-- the one command (com_server.rs COMMAND_CLSID); "Upload with Prisc"'s class before Edit existed -->
               <com:Class Id="51C48F28-F0DF-43AB-9815-0541BE51DFD8" Path="PriscShellExt_{{EXTVERSION}}.dll" ThreadingModel="STA" />
-              <com:Class Id="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" Path="PriscShellExt_{{EXTVERSION}}.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
         <!--
-          Which items a verb is offered on is decided here; whether it shows is decided at runtime
-          by IExplorerCommand::GetState (REG_DWORD UploadVerb / EditVerb under
-          HKCU\Software\Prisc\ShellExt). Upload: every file and folder. Edit: the images and
-          videos the editors open (the same lists as the file type associations below), one
-          ItemType per extension; the app picks the image or video editor by extension.
+          ONE command on every file and folder. Windows 11 puts the commands of a package that
+          registers more than one into its own submenu named after the app, drawn with the
+          package logo, whatever their GetState says. So the command lays itself out at runtime
+          from REG_DWORD UploadVerb / EditVerb under HKCU\Software\Prisc\ShellExt: with one
+          entry on it is that entry, at the top level; with both on it is a "Prisc" submenu of
+          its own. "Edit with Prisc" checks the selection's extensions itself (com_server.rs).
         -->
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="PriscUpload" Clsid="51C48F28-F0DF-43AB-9815-0541BE51DFD8" />
+              <desktop5:Verb Id="Prisc" Clsid="51C48F28-F0DF-43AB-9815-0541BE51DFD8" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="PriscUpload" Clsid="51C48F28-F0DF-43AB-9815-0541BE51DFD8" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".png">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".jpg">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".jpeg">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".webp">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".bmp">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".mp4">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".m4v">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".mov">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".webm">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".mkv">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".avi">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".gif">
-              <desktop5:Verb Id="PriscEdit" Clsid="1B5A2DBB-9213-4453-8FC7-6B14F3C23EA5" />
+              <desktop5:Verb Id="Prisc" Clsid="51C48F28-F0DF-43AB-9815-0541BE51DFD8" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

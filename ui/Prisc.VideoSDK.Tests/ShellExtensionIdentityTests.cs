@@ -50,5 +50,37 @@ namespace Prisc.VideoSDK.Tests
             Assert.True(pack.Success, "no Windows vpk pack with --packTitle in release.yml");
             Assert.Equal(SparsePackageManager.RootStubFileName, pack.Groups[1].Value + ".exe");
         }
+
+        // Explorer reads the manifest's logos from the install root, where only the files
+        // SparsePackageManager copies out of the MSIX exist: a logo it skipped is a missing icon
+        [Fact]
+        public void EveryManifestLogo_IsShippedAndCopiedToTheInstallRoot()
+        {
+            var manifest = Read("crates", "prisc_shell_ext", "msix", "AppxManifest.template.xml");
+            var logos = Regex.Matches(manifest, "(?:<(?:uap:)?Logo>([^<]+)</|Logo=\"([^\"]+)\")");
+
+            Assert.NotEmpty(logos);
+            foreach (Match logo in logos)
+            {
+                var path = logo.Groups[1].Success ? logo.Groups[1].Value : logo.Groups[2].Value;
+                Assert.True(File.Exists(Path.Combine(_repo.Value, "crates", "prisc_shell_ext", "msix", path)), path + " is not in the package");
+                Assert.True(SparsePackageManager.IsPackageAsset(path.Replace('\\', '/')), path + " is not copied to the install root");
+            }
+        }
+
+        [Theory]
+        [InlineData("resources.pri", true)]
+        [InlineData("Assets/Square44x44Logo.targetsize-16_altform-unplated.png", true)]
+        [InlineData("AppxManifest.xml", false)]
+        [InlineData("AppxBlockMap.xml", false)]
+        [InlineData("AppxSignature.p7x", false)]
+        [InlineData("[Content_Types].xml", false)]
+        [InlineData("Assets/", false)]
+        [InlineData("Assets/nested/file.png", false)]
+        [InlineData("Assets/../Update.exe", false)]
+        public void PackageAssets_AreTheLogosAndTheirIndexOnly(string entryName, bool copied)
+        {
+            Assert.Equal(copied, SparsePackageManager.IsPackageAsset(entryName));
+        }
     }
 }
