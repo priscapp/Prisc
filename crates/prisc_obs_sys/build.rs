@@ -599,8 +599,10 @@ fn ensure_obs_version_tag(obs_src: &Path) {
     }
     let version = obs_version_override();
     if git_output(obs_src, &["tag", "-f", &version]).is_some() {
-        println!(
-            "cargo:warning=prisc_obs_sys: tagged the obs-studio checkout `{version}` locally, \
+        // Status, not a warning: every fresh checkout takes this path. cargo shows a build
+        // script's stderr with -vv or when the build fails.
+        eprintln!(
+            "prisc_obs_sys: tagged the obs-studio checkout `{version}` locally, \
              because OBS reads its version from `git describe --tags`"
         );
     }
@@ -1469,8 +1471,8 @@ fn assert_no_opaque_regressions(generated: &str) {
 
 fn find_obs_deps_include(obs_src: &Path) -> Option<PathBuf> {
     let include = find_obs_deps_subdir(obs_src, "include")?;
-    println!(
-        "cargo:warning=Using obs-deps include: {}",
+    eprintln!(
+        "prisc_obs_sys: using obs-deps include: {}",
         include.display()
     );
     Some(include)

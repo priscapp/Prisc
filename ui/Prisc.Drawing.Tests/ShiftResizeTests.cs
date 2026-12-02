@@ -157,6 +157,9 @@ namespace Prisc.Drawing.Tests
             var rect = new GraphicRectangle(Colors.Red, 2, new Rect(100, 100, 200, 100));
             var canvas = PointerCanvas(rect);
 
+            Assert.Same(rect, canvas.ToolPointer.MakeHitTest(canvas, new Point(hx, hy), out var hit));
+            Assert.Equal(handle, hit);
+
             canvas.ToolPointer.OnMouseDown(canvas, Press(new Point(hx, hy), KeyModifiers.Shift), 1);
             canvas.ToolPointer.OnMouseMove(canvas, Press(new Point(toX, toY), KeyModifiers.Shift));
             canvas.ToolPointer.OnMouseUp(canvas, Press(new Point(toX, toY), KeyModifiers.Shift, left: false));

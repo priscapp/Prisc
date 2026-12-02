@@ -15,6 +15,9 @@ rust-version.workspace = true
 [dependencies]
 prisc_shared.workspace = true
 euclid.workspace = true
+
+# Only the Windows and macOS backends log; elsewhere the crate is the shared types alone.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 log.workspace = true
 
 [target.'cfg(windows)'.dependencies]

@@ -21,7 +21,6 @@ simplelog.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 winit.workspace = true
-prisc_hotkeys.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 fontdb.workspace = true
 skrifa.workspace = true
@@ -38,6 +37,8 @@ sentry.workspace = true
 # of embedded models stay out of the overlay's start-up path.
 
 [target.'cfg(windows)'.dependencies]
+# take_foreground: the overlay's focus without winit's Alt-tap hack (render/window.rs).
+prisc_hotkeys.workspace = true
 windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_HiDpi",
@@ -125,4 +126,7 @@ block2.workspace = true
 # costs build time, and nothing from naga ships in the binary.
 [build-dependencies]
 naga = { workspace = true, features = ["wgsl-in", "hlsl-out", "msl-out"] }
+
+# d3dcompiler_47.dll for the DXBC step, which only the Windows build script runs.
+[target.'cfg(windows)'.build-dependencies]
 libloading.workspace = true

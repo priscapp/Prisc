@@ -50,6 +50,14 @@ impl ObsScene {
         unsafe { prisc_obs_sys::obs_scene_get_source(self.ptr as *const _) }
     }
 
+    /// The scene's own source, as a new reference: a scene to add to another scene.
+    pub fn source(&self) -> ObsSource {
+        // The scene holds its source, so obs_source_get_ref cannot meet a source mid-destroy.
+        ObsSource {
+            ptr: unsafe { prisc_obs_sys::obs_source_get_ref(self.get_source()) },
+        }
+    }
+
     pub fn add(&self, source: &ObsSource) -> ObsSceneItem {
         let ptr = unsafe { prisc_obs_sys::obs_scene_add(self.ptr, source.ptr) };
         unsafe { prisc_obs_sys::obs_sceneitem_addref(ptr) };

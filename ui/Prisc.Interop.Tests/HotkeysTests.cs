@@ -101,7 +101,7 @@ namespace Prisc.Interop.Tests
             var hook = GlobalKeyboardHook.Create();
             Assert.Equal(InteropStatus.Ok, hook.NextEvent(0, out _));
             InteropStatus? last = null;
-            Exception thrown = null;
+            Exception? thrown = null;
             using var waiting = new ManualResetEventSlim();
             var reader = new Thread(() =>
             {
