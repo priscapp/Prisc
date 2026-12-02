@@ -134,7 +134,7 @@ namespace Prisc.Ui.Tests
 
         /// <summary>
         /// Walks up from the test binary to <c>ui/Prisc.Ui/Assets/FileIcons</c>. The same
-        /// find-the-checkout walk <see cref="TestFFmpeg"/> and the AI-sidecar suites use, for the
+        /// find-the-checkout walk Prisc.VideoSDK.Tests' <c>TestFFmpeg</c> and AI-sidecar suites use, for the
         /// same reason: the test binary's own directory is several configurations deep and its
         /// depth changes with the TFM.
         /// </summary>
