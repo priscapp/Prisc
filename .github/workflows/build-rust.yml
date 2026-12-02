@@ -123,11 +123,9 @@ jobs:
         if: env.SENTRY_AUTH_TOKEN != ''
         shell: bash
         run: |
-          # Into the job's temp dir, not -g: the self-hosted macOS runners have no admin rights.
-          npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli
-          sentry="$RUNNER_TEMP/sentry-cli/node_modules/.bin/sentry-cli"
+          npm install -g @sentry/cli
           tools/staging/stage-app.sh debug-files ${{ matrix.rid }} "$OUT" | while IFS=$'\t' read -r dif bin; do
-            "$sentry" debug-files upload "$dif" "$bin"
+            sentry-cli debug-files upload "$dif" "$bin"
           done
 
       # stage/ unpacks into the package directory beside Prisc.Ui: the overlay, the scrolling

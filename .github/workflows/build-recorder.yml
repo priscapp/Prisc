@@ -155,8 +155,8 @@ jobs:
     name: recorder (${{ matrix.rid }})
     # The self-hosted arm64 pool, like every macOS job. OBS 32.2.2's CMake
     # requires the macOS 26.5 SDK, so its image must select Xcode 26.5+ (checked
-    # below; the runners have no sudo to switch it). Both the arm64 (native) and
-    # x64 (cross) slices run on it.
+    # below; the job does not switch or install toolchains on the runner). Both
+    # the arm64 (native) and x64 (cross) slices run on it.
     runs-on: csr-mac-arm64-sm
     timeout-minutes: 120
     strategy:

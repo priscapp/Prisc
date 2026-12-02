@@ -291,15 +291,6 @@ jobs:
           --merge true --publish false --pre ${{ inputs.prerelease }}
         shell: bash
 
-      # The self-hosted macOS runners may outlive the job: take the signing keychain off the
-      # user's search list and delete it.
-      - name: Remove the signing keychain (macOS)
-        if: always() && runner.os == 'macOS' && env.KEYCHAIN_PATH != ''
-        run: |
-          security delete-keychain "$KEYCHAIN_PATH" || true
-          security list-keychains -d user -s login.keychain-db || true
-        shell: bash
-
   # Runs alongside the vpk jobs: vpk only writes a release body when it creates the release,
   # and this draft already exists, so the two cannot race over the description.
   notes:
