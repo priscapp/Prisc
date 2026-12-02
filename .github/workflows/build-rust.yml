@@ -123,8 +123,6 @@ jobs:
         if: env.SENTRY_AUTH_TOKEN != ''
         shell: bash
         run: |
-          # The binary comes from the platform package (@sentry/cli-<os>, an optional dependency);
-          # the postinstall script is only a download fallback, which npm 11 warns about running.
           npm install -g --ignore-scripts @sentry/cli
           sentry-cli --version
           tools/staging/stage-app.sh debug-files ${{ matrix.rid }} "$OUT" | while IFS=$'\t' read -r dif bin; do

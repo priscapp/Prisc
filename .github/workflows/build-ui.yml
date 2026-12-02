@@ -61,18 +61,16 @@ jobs:
       # and still returning images at runtime on 26.6, but Apple has signalled the intent).
       #
       # vtool cannot re-sign the apphost's ad-hoc signature (it only regenerates linker-signed
-      # ones) and warns that it would leave it invalid, so the signature comes off first and an
-      # ad-hoc one goes back on after: an unsigned or invalidly signed binary is SIGKILLed on
-      # launch on Apple Silicon. vpk replaces it with the Developer ID signature in release.yml.
+      # ones), so from here until vpk signs with Developer ID in release.yml this binary has an
+      # invalid signature and is SIGKILLed on launch on Apple Silicon. That makes the uploaded
+      # prisc-osx-* artifact unrunnable as-is; add `codesign -s - --force` below if that ever
+      # needs to change.
       - name: Stamp the macOS SDK version into the apphost
         if: runner.os == 'macOS'
         shell: bash
         run: |
           MINOS=$(vtool -show-build-version publish/Prisc.Ui | awk '/minos/ { print $2 }')
-          codesign --remove-signature publish/Prisc.Ui
           vtool -set-build-version macos "$MINOS" 26.0 -replace -output publish/Prisc.Ui publish/Prisc.Ui
-          codesign --force --sign - publish/Prisc.Ui
-          codesign --verify publish/Prisc.Ui
           vtool -show-build-version publish/Prisc.Ui
           # A silent no-op here would ship the legacy frame and go unnoticed until someone looked
           # at a window, so fail the build instead.
