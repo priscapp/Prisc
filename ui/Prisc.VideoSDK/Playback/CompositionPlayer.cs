@@ -866,7 +866,12 @@ namespace Prisc.VideoSDK.Playback
             if (!_seekLoopActive)
             {
                 _seekLoopActive = true;
-                _seekTask = Task.Run(SeekLoop);
+
+                // its own thread, never a pool work item: a starved pool starts the loop late, and
+                // a seam hop that starts after the playhead has left a short clip finds nothing
+                // crossed in HopSeams and is skipped, so the lane never lands on that clip.
+                _seekTask = Task.Factory.StartNew(SeekLoop, CancellationToken.None,
+                    TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
 
             return _seekTask;
@@ -1145,7 +1150,11 @@ namespace Prisc.VideoSDK.Playback
                 if (set != null && TickSeams(set, map, tl)
                     && Interlocked.CompareExchange(ref _skipSeekBusy, 1, 0) == 0)
                 {
-                    RequestSeamHop().ContinueWith(_ => Interlocked.Exchange(ref _skipSeekBusy, 0));
+                    // released on the seek loop's own thread as it finishes (or here, if it
+                    // already has), not by a pool work item: queued behind a starved pool, the
+                    // flag would stay up and the ticks after it could not ask for the next hop.
+                    RequestSeamHop().ContinueWith(_ => Interlocked.Exchange(ref _skipSeekBusy, 0),
+                        CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
 
                 // audio finished before video — hand the clock to the stopwatch so video plays
