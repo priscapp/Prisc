@@ -156,6 +156,7 @@ namespace Prisc.UI
             sidebarSplitter.AttachedToVisualTree += (_, _) => sidebarSplitter.Cursor = DragCursors.ColResize;
 
             drawingCanvas.ArtworkBackground = _settings.Editor.CanvasBackground;
+            drawingCanvas.ZoomSampling = _settings.Editor.ZoomSampling;
             drawingCanvas.HandleColor = AppStyles.AccentColor;
             drawingCanvas.StateUpdated += drawingCanvas_StateUpdated;
             LoadSessionState();
@@ -1014,6 +1015,8 @@ namespace Prisc.UI
                 ApplyChrome();
             if (e.PropertyName is null or nameof(SettingsEditor.EditorToolbarOverflow))
                 ApplyToolbarOverflow();
+            if (e.PropertyName is null or nameof(SettingsEditor.ZoomSampling))
+                drawingCanvas.ZoomSampling = _settings.Editor.ZoomSampling;
             if (e.PropertyName is null or nameof(SettingsEditor.CustomImageSavePresets) or nameof(SettingsEditor.DefaultCopyPresetId)
                 or nameof(SettingsEditor.LastSavePresetId))
             {

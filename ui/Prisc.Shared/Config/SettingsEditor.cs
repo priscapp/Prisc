@@ -34,6 +34,20 @@ namespace Prisc.Config
         Hide,
     }
 
+    /// <summary>
+    /// How the image editor samples bitmaps when it shows them magnified (zoom above 100%). Below
+    /// 100% both are bilinear: nearest-neighbor minification drops pixels, so text and thin lines
+    /// break up and shimmer as the view pans.
+    /// </summary>
+    public enum ZoomSampling
+    {
+        [Description("Smooth (Bilinear)")]
+        Smooth,
+
+        [Description("Sharp (Nearest neighbor)")]
+        Sharp,
+    }
+
     public class SavedToolSettings : SimpleNotifyObject
     {
         public Color ObjectColor
@@ -284,6 +298,17 @@ namespace Prisc.Config
             set => Set(ref _canvasBackground, value);
         }
 
+        /// <summary>Picked up live by open editors. Only applies above 100% zoom (see
+        /// <see cref="Config.ZoomSampling"/>).</summary>
+        [Category("Image Editor")]
+        [DisplayName("Zoom rendering")]
+        [Description("How pixels look when you zoom in past 100%. Sharp shows each pixel as a hard-edged square.")]
+        public ZoomSampling ZoomSampling
+        {
+            get => _zoomSampling;
+            set => Set(ref _zoomSampling, value);
+        }
+
         [Browsable(false)]
         public int StartupPadding
         {
@@ -459,6 +484,7 @@ namespace Prisc.Config
         }
 
         private Color _canvasBackground = Colors.Transparent;
+        private ZoomSampling _zoomSampling = ZoomSampling.Smooth;
         private int _startupPadding = 30;
         private TimeOption _deleteSessionsAfter = new TimeOption(30, TimeOptionUnit.Days);
         private Dictionary<ToolType, SavedToolSettings> _tools = new Dictionary<ToolType, SavedToolSettings>();
