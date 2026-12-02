@@ -147,7 +147,8 @@ jobs:
           cp "$OUT/prisc_shell_ext.dll" "stage/PriscShellExt_${EXT_VERSION}.dll"
         shell: bash
 
-      # Sparse package: the msix holds only the manifest + logos and /nv skips the payload validation that would reject its references to the external dll.
+      # Sparse package: the msix holds only the manifest, the logos and their resources.pri, and /nv skips the payload validation that would reject its references to the external dll.
+      # resources.pri indexes the logo's targetsize variants: without it Windows reads only the unqualified Square44x44Logo.png and shrinks it, blurring Prisc's Open With icon.
       - name: Build shell extension MSIX (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -157,6 +158,12 @@ jobs:
           $manifest = (Get-Content crates/prisc_shell_ext/msix/AppxManifest.template.xml -Raw)
           $manifest = $manifest.Replace('{{VERSION}}', "$env:PRISC_VERSION.0").Replace('{{ARCH}}', '${{ matrix.msix-arch }}').Replace('{{EXTVERSION}}', $env:PRISC_EXT_VERSION)
           Set-Content -Path (Join-Path $staging AppxManifest.xml) -Value $manifest -Encoding utf8
+          $makepri = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makepri.exe' | Select-Object -Last 1
+          $priconfig = Join-Path $env:RUNNER_TEMP priconfig.xml
+          & $makepri.FullName createconfig /cf $priconfig /dq en-US /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $makepri.FullName new /pr $staging /cf $priconfig /mn (Join-Path $staging AppxManifest.xml) /of (Join-Path $staging resources.pri) /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $makeappx = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe' | Select-Object -Last 1
           & $makeappx.FullName pack /d $staging /p stage/PriscShellExt.msix /nv /o
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

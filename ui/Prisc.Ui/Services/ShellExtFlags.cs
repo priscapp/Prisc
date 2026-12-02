@@ -8,10 +8,11 @@ using Prisc.Util;
 namespace Prisc.UI
 {
     /// <summary>
-    /// Which of its two verbs the shell extension (prisc_shell_ext, registered by
+    /// Which of its two entries the shell extension (prisc_shell_ext, registered by
     /// <see cref="SparsePackageManager"/>) shows: <c>HKCU\Software\Prisc\ShellExt</c> REG_DWORDs
     /// <c>UploadVerb</c> and <c>EditVerb</c>, 1 for shown and 0 for hidden, which the extension reads
-    /// in GetState every time Explorer builds a menu. The package itself is registered whenever
+    /// every time Explorer builds a menu. One entry on is a top-level menu item; both on make a
+    /// "Prisc" submenu holding the two. The package itself is registered whenever
     /// Prisc is installed, so these flags are all the two settings change. The extension treats a missing
     /// UploadVerb as shown and a missing EditVerb as hidden — what a package registered by an older
     /// app build meant.

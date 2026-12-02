@@ -1,6 +1,6 @@
 //! Pure logic for the shell extension: locating Prisc.Ui.exe relative to the DLL,
 //! splitting a selection across command lines and building each one, and deciding
-//! whether a verb is shown. Kept free of Win32 calls so the functions can be
+//! what the menu shows. Kept free of Win32 calls so the functions can be
 //! unit-tested on any platform.
 
 use std::path::{Path, PathBuf};
@@ -18,11 +18,63 @@ pub const UPLOAD_COMMAND: &str = "upload";
 /// The app's CLI command that opens images in the editor (`Prisc.Ui.exe edit "path" ...`).
 pub const EDIT_COMMAND: &str = "edit";
 
-/// Whether a verb is shown, from its `REG_DWORD` toggle under
-/// `HKCU\Software\Prisc\ShellExt`: zero hides it, any other value shows it, and a
-/// missing (or unreadable) value means the verb's default.
+/// What the editors open, in the order the manifest's Open With associations list them:
+/// images go to the image editor and videos, GIF included, to the video editor; the app picks
+/// by extension. "Edit with Prisc" is offered only when every selected item is one of these.
+pub const EDITABLE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "bmp", "mp4", "m4v", "mov", "webm", "mkv", "avi", "gif",
+];
+
+/// Whether a file path names something the editors open, by its extension (any case).
+pub fn is_editable(path: &str) -> bool {
+    let name = path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => EDITABLE_EXTENSIONS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(extension)),
+        _ => false,
+    }
+}
+
+/// Whether an entry is turned on, from its `REG_DWORD` toggle under
+/// `HKCU\Software\Prisc\ShellExt`: zero turns it off, any other value on, and a
+/// missing (or unreadable) value means the entry's default.
 pub fn is_shown(stored: Option<u32>, shown_by_default: bool) -> bool {
     stored.map_or(shown_by_default, |value| value != 0)
+}
+
+/// One thing the menu can do with the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Upload,
+    Edit,
+}
+
+/// How the one registered command presents itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Both entries are off: no menu item at all.
+    Hidden,
+    /// One entry is on: it is the menu item itself, at the top level.
+    Single(Entry),
+    /// Both are on: a "Prisc" submenu holding them.
+    Flyout,
+}
+
+/// The layout for the two toggles. Only the toggles decide it, not the selection:
+/// Explorer asks whether a command has subcommands (IExplorerCommand::GetFlags) without
+/// passing the selection. So with both on, a selection Edit does not apply to gets the
+/// submenu with Upload alone in it.
+pub fn layout(upload: bool, edit: bool) -> Layout {
+    match (upload, edit) {
+        (false, false) => Layout::Hidden,
+        (true, false) => Layout::Single(Entry::Upload),
+        (false, true) => Layout::Single(Entry::Edit),
+        (true, true) => Layout::Flyout,
+    }
 }
 
 /// CreateProcessW rejects a command line of 32,767 UTF-16 units or more, so a big
@@ -261,6 +313,28 @@ mod tests {
     fn a_missing_toggle_means_the_default() {
         assert!(is_shown(None, true));
         assert!(!is_shown(None, false));
+    }
+
+    #[test]
+    fn one_toggle_on_is_a_top_level_entry_and_both_a_flyout() {
+        assert_eq!(layout(false, false), Layout::Hidden);
+        assert_eq!(layout(true, false), Layout::Single(Entry::Upload));
+        assert_eq!(layout(false, true), Layout::Single(Entry::Edit));
+        assert_eq!(layout(true, true), Layout::Flyout);
+    }
+
+    #[test]
+    fn editable_files_are_matched_by_extension_in_any_case() {
+        assert!(is_editable(r"C:\shots\a.png"));
+        assert!(is_editable(r"C:\shots\clip.final.MP4"));
+        assert!(is_editable(r"\\server\share\anim.Gif"));
+        assert!(is_editable("relative/photo.jpeg"));
+        assert!(!is_editable(r"C:\docs\notes.txt"));
+        assert!(!is_editable(r"C:\docs\archive.png.zip"));
+        assert!(!is_editable(r"C:\shots\png"));
+        assert!(!is_editable(r"C:\shots\.png"));
+        assert!(!is_editable(r"C:\folder.png\readme"));
+        assert!(!is_editable(""));
     }
 
     #[test]

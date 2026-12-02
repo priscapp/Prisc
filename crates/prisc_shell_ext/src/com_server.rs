@@ -1,100 +1,123 @@
-//! COM plumbing for the IExplorerCommand handlers. Explorer (or its dllhost.exe
+//! COM plumbing for the IExplorerCommand handler. Explorer (or its dllhost.exe
 //! surrogate, per the sparse package manifest) loads this DLL, asks
-//! DllGetClassObject for the class factory of one of our verbs, and calls Invoke
+//! DllGetClassObject for the class factory of our one command, and calls Invoke
 //! with the selected shell items. Every entry point catches panics — unwinding
 //! across the COM boundary would abort the host process.
+//!
+//! The package registers a single command, because Windows 11 puts every package with more
+//! than one registered command into a submenu named after the app (with the package logo, not
+//! our icon), whatever the commands' GetState says. The command lays itself out from the two
+//! toggles instead: with one entry on it is that entry, at the top level; with both on it is a
+//! "Prisc" submenu (ECF_HASSUBCOMMANDS) that enumerates the two as subcommands.
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
 use prisc_platform::launch::{self, LaunchError};
 use windows::core::{implement, w, IUnknown, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, ERROR_SUCCESS, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, HMODULE, S_FALSE, S_OK,
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, ERROR_SUCCESS, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, HMODULE,
+    S_FALSE, S_OK,
 };
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::SystemServices::SFGAO_FOLDER;
 use windows::Win32::UI::Shell::{
-    IEnumExplorerCommand, IExplorerCommand, IExplorerCommand_Impl, IShellItemArray, ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
+    IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand, IExplorerCommand_Impl, IShellItemArray, ECF_DEFAULT,
+    ECF_HASSUBCOMMANDS, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
 };
 
-use crate::invoke;
+use crate::invoke::{self, Entry, Layout};
 
-/// One context-menu entry: its own COM class, registered in AppxManifest.template.xml as a
-/// com:Class plus desktop5:Verb elements on the item types it applies to.
-struct Verb {
-    // must match com:Class Id in AppxManifest.template.xml (and desktop5:Verb Clsid); frozen
-    // once shipped - a registered package keeps pointing at it
-    clsid: GUID,
-    // desktop5:Verb Id in the manifest, and the desktop5:ItemType Types it is listed under;
-    // the manifest alone decides where Explorer offers it, these only pin it in the tests
-    #[cfg_attr(not(test), allow(dead_code))]
-    manifest_id: &'static str,
-    #[cfg_attr(not(test), allow(dead_code))]
-    item_types: &'static [&'static str],
+/// The one COM class the manifest registers (com:Class Id, and desktop5:Verb Clsid on every
+/// file and folder). It was "Upload with Prisc"'s class before the menu had a second entry;
+/// registered packages and the Windows 11 menu cache point at it, so it never changes.
+const COMMAND_CLSID: GUID = GUID::from_u128(0x51c48f28_f0df_43ab_9815_0541be51dfd8);
+
+/// desktop5:Verb Id of the command in the manifest; only the tests read it.
+#[cfg_attr(not(test), allow(dead_code))]
+const MANIFEST_VERB_ID: &str = "Prisc";
+
+/// The submenu's title, when both entries are on.
+const FLYOUT_TITLE: &str = "Prisc";
+
+/// What one entry is called, launches and is toggled by.
+struct EntryInfo {
+    // GetCanonicalName of the entry as a subcommand; never registered with COM
+    canonical_name: GUID,
     title: &'static str,
     // the Prisc.Ui.exe CLI command it launches
     command: &'static str,
-    // REG_DWORD under PREFERENCES_KEY that shows (nonzero) or hides (0) it
+    // REG_DWORD under PREFERENCES_KEY that turns it on (nonzero) or off (0)
     toggle: PCWSTR,
-    // whether it shows when the toggle is missing or unreadable
+    // whether it is on when the toggle is missing or unreadable
     shown_by_default: bool,
+    // offered only when every selected item is something the editors open
+    editable_only: bool,
 }
 
 // PCWSTR is a raw pointer; these all point at 'static w!() literals
-unsafe impl Sync for Verb {}
+unsafe impl Sync for EntryInfo {}
 
-/// "Upload with Prisc" on every file and folder; shown unless the app turned it off, since
-/// it predates the toggle.
-static UPLOAD: Verb = Verb {
-    clsid: GUID::from_u128(0x51c48f28_f0df_43ab_9815_0541be51dfd8),
-    manifest_id: "PriscUpload",
-    item_types: &["*", "Directory"],
+/// "Upload with Prisc" on every file and folder; on unless the app turned it off, since it
+/// predates the toggle.
+static UPLOAD: EntryInfo = EntryInfo {
+    canonical_name: GUID::from_u128(0xa95970a7_4f1f_4442_8e23_3e68c66df5c6),
     title: "Upload with Prisc",
     command: invoke::UPLOAD_COMMAND,
     toggle: w!("UploadVerb"),
     shown_by_default: true,
+    editable_only: false,
 };
 
-/// "Edit with Prisc" on the images and videos the editors open (the manifest lists the
-/// extensions; the app picks the image or video editor by extension); hidden until the app
-/// turns it on.
-static EDIT: Verb = Verb {
-    clsid: GUID::from_u128(0x1b5a2dbb_9213_4453_8fc7_6b14f3c23ea5),
-    manifest_id: "PriscEdit",
-    item_types: &[
-        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".gif",
-    ],
+/// "Edit with Prisc" on the images and videos the editors open (the app picks the image or
+/// video editor by extension); off until the app turns it on. Its canonical name is the CLSID
+/// it was registered under while it was a command of its own.
+static EDIT: EntryInfo = EntryInfo {
+    canonical_name: GUID::from_u128(0x1b5a2dbb_9213_4453_8fc7_6b14f3c23ea5),
     title: "Edit with Prisc",
     command: invoke::EDIT_COMMAND,
     toggle: w!("EditVerb"),
     shown_by_default: false,
+    editable_only: true,
 };
 
-static VERBS: [&Verb; 2] = [&UPLOAD, &EDIT];
+/// The submenu's entries, in menu order.
+static SUBCOMMANDS: [Entry; 2] = [Entry::Upload, Entry::Edit];
 
-/// Written by Prisc.Ui's settings; read on every GetState so a toggle applies the next time
-/// a menu opens.
+/// Written by Prisc.Ui's settings; read on every call so a toggle applies the next time a
+/// menu opens.
 const PREFERENCES_KEY: PCWSTR = w!("Software\\Prisc\\ShellExt");
 
-impl Verb {
-    fn for_clsid(clsid: &GUID) -> Option<&'static Verb> {
-        VERBS
-            .iter()
-            .copied()
-            .find(|verb| verb.clsid == *clsid)
+fn info(entry: Entry) -> &'static EntryInfo {
+    match entry {
+        Entry::Upload => &UPLOAD,
+        Entry::Edit => &EDIT,
     }
+}
 
+impl EntryInfo {
     /// One registry value read — no caching (toggles apply at once) and no file system.
     /// Any failure (no key, no value, wrong type) means the default.
-    fn is_shown(&self) -> bool {
+    fn is_on(&self) -> bool {
         invoke::is_shown(read_user_dword(PREFERENCES_KEY, self.toggle), self.shown_by_default)
     }
+
+    /// Whether it applies to the selection: everything for Upload; for Edit, a selection of
+    /// files the editors open. Names and attributes only, never the file contents.
+    fn applies_to(&self, items: Option<&IShellItemArray>) -> bool {
+        !self.editable_only || items.is_some_and(all_editable)
+    }
+}
+
+/// The command's layout for the toggles as they are right now.
+fn current_layout() -> Layout {
+    invoke::layout(UPLOAD.is_on(), EDIT.is_on())
 }
 
 /// A REG_DWORD under HKCU, or None when the key or value is missing, of another type, or
@@ -218,16 +241,88 @@ fn com_error(error: std::io::Error) -> windows::core::Error {
     }
 }
 
+/// Whether every selected item is a file the editors open, by extension. An empty selection,
+/// a folder (one named like a picture included) or an item with no file system path is not.
+fn all_editable(items: &IShellItemArray) -> bool {
+    unsafe {
+        let Ok(count) = items.GetCount() else {
+            return false;
+        };
+        count > 0
+            && (0..count).all(|index| {
+                let Ok(item) = items.GetItemAt(index) else {
+                    return false;
+                };
+                if item
+                    .GetAttributes(SFGAO_FOLDER)
+                    .map_or(true, |attributes| attributes.0 & SFGAO_FOLDER.0 != 0)
+                {
+                    return false;
+                }
+                let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) else {
+                    return false;
+                };
+                let path = pwstr.to_string();
+                CoTaskMemFree(Some(pwstr.as_ptr() as *const c_void));
+                path.is_ok_and(|path| invoke::is_editable(&path))
+            })
+    }
+}
+
+/// Runs one entry's CLI command on the selection.
+fn launch_entry(entry: &EntryInfo, items: &IShellItemArray) -> windows::core::Result<()> {
+    let paths = collect_fs_paths(items)?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let exe = resolve_exe().ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+    // a selection can outgrow a single command line, so it may take several
+    // launches; the app debounces them back into one batch
+    let mut spawned = false;
+    let mut first_error = None;
+    for chunk in invoke::chunk_paths(&exe.to_string_lossy(), entry.command, &paths) {
+        match spawn_detached(&exe, entry.command, &chunk) {
+            Ok(()) => spawned = true,
+            Err(error) => first_error = first_error.or(Some(error)),
+        }
+    }
+    match first_error {
+        Some(error) if !spawned => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// What a command object stands for.
+#[derive(Clone, Copy)]
+enum Role {
+    /// The registered command, laid out by the toggles (`invoke::layout`).
+    Root,
+    /// One entry of the root's submenu.
+    Sub(Entry),
+}
+
 #[implement(IExplorerCommand)]
 struct ExplorerCommand {
-    verb: &'static Verb,
+    role: Role,
 }
 
 impl ExplorerCommand {
-    fn new(verb: &'static Verb) -> Self {
+    fn new(role: Role) -> Self {
         SERVER_LOCKS.fetch_add(1, Ordering::SeqCst);
         ExplorerCommand {
-            verb,
+            role,
+        }
+    }
+
+    /// The entry this command is right now: a subcommand's own, or the root's while only one
+    /// entry is on. None for the root as a submenu (or with both entries off).
+    fn entry(&self) -> Option<Entry> {
+        match self.role {
+            Role::Root => match current_layout() {
+                Layout::Single(entry) => Some(entry),
+                Layout::Hidden | Layout::Flyout => None,
+            },
+            Role::Sub(entry) => Some(entry),
         }
     }
 }
@@ -241,10 +336,17 @@ impl Drop for ExplorerCommand {
 #[allow(non_snake_case)]
 impl IExplorerCommand_Impl for ExplorerCommand_Impl {
     fn GetTitle(&self, _psiitemarray: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
-        guard(|| co_task_wide(self.verb.title))
+        guard(|| {
+            co_task_wide(
+                self.entry()
+                    .map_or(FLYOUT_TITLE, |entry| info(entry).title),
+            )
+        })
     }
 
     fn GetIcon(&self, _psiitemarray: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
+        // the app's own multi-size icon, for the submenu too: Windows draws the flyout it makes
+        // for a package with several commands from the package logo instead
         guard(|| {
             let exe = resolve_exe().ok_or_else(|| windows::core::Error::from_hresult(E_NOTIMPL))?;
             co_task_wide(&format!("{},0", exe.display()))
@@ -256,62 +358,143 @@ impl IExplorerCommand_Impl for ExplorerCommand_Impl {
     }
 
     fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
-        // distinct per verb, so Explorer never mistakes one of our commands for the other
-        guard(|| Ok(self.verb.clsid))
+        // distinct per command, so Explorer never mistakes one of ours for another
+        guard(|| {
+            Ok(match self.role {
+                Role::Root => COMMAND_CLSID,
+                Role::Sub(entry) => info(entry).canonical_name,
+            })
+        })
     }
 
-    fn GetState(&self, _psiitemarray: Ref<IShellItemArray>, _foktobeslow: BOOL) -> windows::core::Result<u32> {
-        // Explorer calls this while opening the menu — one registry read, never the disk
-        guard(|| Ok(if self.verb.is_shown() { ECS_ENABLED.0 } else { ECS_HIDDEN.0 } as u32))
+    fn GetState(&self, psiitemarray: Ref<IShellItemArray>, _foktobeslow: BOOL) -> windows::core::Result<u32> {
+        // Explorer calls this while opening the menu — registry reads and item names only,
+        // never the disk
+        guard(|| {
+            let shown = match self.role {
+                Role::Root => match current_layout() {
+                    Layout::Hidden => false,
+                    Layout::Single(entry) => info(entry).applies_to(psiitemarray.as_ref()),
+                    // Upload applies to everything; Edit hides itself inside if it does not apply
+                    Layout::Flyout => true,
+                },
+                Role::Sub(entry) => info(entry).applies_to(psiitemarray.as_ref()),
+            };
+            Ok(if shown { ECS_ENABLED.0 } else { ECS_HIDDEN.0 } as u32)
+        })
     }
 
     fn Invoke(&self, psiitemarray: Ref<IShellItemArray>, _pbc: Ref<IBindCtx>) -> windows::core::Result<()> {
-        guard(|| {
-            let Some(items) = psiitemarray.as_ref() else {
-                return Ok(());
-            };
-            let paths = collect_fs_paths(items)?;
-            if paths.is_empty() {
-                return Ok(());
-            }
-            let exe = resolve_exe().ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
-            // a selection can outgrow a single command line, so it may take several
-            // launches; the app debounces them back into one batch
-            let mut spawned = false;
-            let mut first_error = None;
-            for chunk in invoke::chunk_paths(&exe.to_string_lossy(), self.verb.command, &paths) {
-                match spawn_detached(&exe, self.verb.command, &chunk) {
-                    Ok(()) => spawned = true,
-                    Err(error) => first_error = first_error.or(Some(error)),
-                }
-            }
-            match first_error {
-                Some(error) if !spawned => Err(error),
-                _ => Ok(()),
-            }
+        guard(|| match (self.entry(), psiitemarray.as_ref()) {
+            (Some(entry), Some(items)) => launch_entry(info(entry), items),
+            // a submenu is opened, not invoked
+            _ => Ok(()),
         })
     }
 
     fn GetFlags(&self) -> windows::core::Result<u32> {
-        guard(|| Ok(ECF_DEFAULT.0 as u32))
+        guard(|| {
+            let flyout = matches!(self.role, Role::Root) && current_layout() == Layout::Flyout;
+            Ok(if flyout { ECF_HASSUBCOMMANDS.0 } else { ECF_DEFAULT.0 } as u32)
+        })
     }
 
     fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
-        guard(|| Err(E_NOTIMPL.into()))
+        // Explorer only asks after GetFlags reported a submenu; the root answers even if a
+        // toggle changed in between, so the submenu it already promised is never empty
+        guard(|| match self.role {
+            Role::Root => Ok(SubCommands::new(0).into()),
+            Role::Sub(_) => Err(E_NOTIMPL.into()),
+        })
+    }
+}
+
+/// The root's submenu: one subcommand per entry, in `SUBCOMMANDS` order.
+#[implement(IEnumExplorerCommand)]
+struct SubCommands {
+    // index of the next entry Next hands out; Explorer drives it from one thread
+    next: AtomicUsize,
+}
+
+impl SubCommands {
+    fn new(next: usize) -> Self {
+        SERVER_LOCKS.fetch_add(1, Ordering::SeqCst);
+        SubCommands {
+            next: AtomicUsize::new(next),
+        }
+    }
+}
+
+impl Drop for SubCommands {
+    fn drop(&mut self) {
+        SERVER_LOCKS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[allow(non_snake_case)]
+impl IEnumExplorerCommand_Impl for SubCommands_Impl {
+    fn Next(&self, celt: u32, puicommand: *mut Option<IExplorerCommand>, pceltfetched: *mut u32) -> HRESULT {
+        catch_unwind(AssertUnwindSafe(|| {
+            if puicommand.is_null() {
+                return E_POINTER;
+            }
+            let start = self
+                .next
+                .load(Ordering::SeqCst)
+                .min(SUBCOMMANDS.len());
+            let count = (celt as usize).min(SUBCOMMANDS.len() - start);
+            for (offset, entry) in SUBCOMMANDS[start..start + count]
+                .iter()
+                .enumerate()
+            {
+                let command: IExplorerCommand = ExplorerCommand::new(Role::Sub(*entry)).into();
+                unsafe { puicommand.add(offset).write(Some(command)) };
+            }
+            self.next
+                .store(start + count, Ordering::SeqCst);
+            if !pceltfetched.is_null() {
+                unsafe { *pceltfetched = count as u32 };
+            }
+            if count == celt as usize {
+                S_OK
+            } else {
+                S_FALSE
+            }
+        }))
+        .unwrap_or(E_FAIL)
+    }
+
+    fn Skip(&self, celt: u32) -> windows::core::Result<()> {
+        guard(|| {
+            let next = self
+                .next
+                .load(Ordering::SeqCst)
+                .saturating_add(celt as usize)
+                .min(SUBCOMMANDS.len());
+            self.next.store(next, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
+    fn Reset(&self) -> windows::core::Result<()> {
+        guard(|| {
+            self.next.store(0, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
+    fn Clone(&self) -> windows::core::Result<IEnumExplorerCommand> {
+        guard(|| Ok(SubCommands::new(self.next.load(Ordering::SeqCst)).into()))
     }
 }
 
 #[implement(IClassFactory)]
-struct ClassFactory {
-    verb: &'static Verb,
-}
+struct ClassFactory;
 
 impl ClassFactory {
-    fn new(verb: &'static Verb) -> Self {
+    fn new() -> Self {
         SERVER_LOCKS.fetch_add(1, Ordering::SeqCst);
-        ClassFactory {
-            verb,
-        }
+        ClassFactory
     }
 }
 
@@ -334,7 +517,7 @@ impl IClassFactory_Impl for ClassFactory_Impl {
             if !punkouter.is_null() {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
-            let command: IUnknown = ExplorerCommand::new(self.verb).into();
+            let command: IUnknown = ExplorerCommand::new(Role::Root).into();
             unsafe { command.query(riid, ppvobject).ok() }
         })
     }
@@ -359,10 +542,10 @@ unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GU
         }
         unsafe {
             *ppv = std::ptr::null_mut();
-            let Some(verb) = Verb::for_clsid(&*rclsid) else {
+            if *rclsid != COMMAND_CLSID {
                 return CLASS_E_CLASSNOTAVAILABLE;
-            };
-            let factory: IClassFactory = ClassFactory::new(verb).into();
+            }
+            let factory: IClassFactory = ClassFactory::new().into();
             factory.query(riid, ppv)
         }
     }))
@@ -427,47 +610,25 @@ mod tests {
     // makeappx runs with /nv in CI, so a CLSID the manifest and the COM server disagree on would
     // ship as a menu entry that never appears or never runs
     #[test]
-    fn manifest_declares_one_com_class_per_verb() {
+    fn manifest_declares_the_one_com_class() {
         let classes: Vec<GUID> = start_tags(MANIFEST, "com:Class")
             .into_iter()
             .map(|class| manifest_guid(attribute(class, "Id")))
             .collect();
-        let verbs: Vec<GUID> = VERBS.iter().map(|verb| verb.clsid).collect();
-        assert_eq!(classes, verbs);
+        assert_eq!(classes, [COMMAND_CLSID]);
     }
 
+    // a second registered command would put Windows' own "Prisc" submenu, drawn from the package
+    // logo, back around every entry
     #[test]
-    fn manifest_lists_each_verb_on_its_item_types_with_its_clsid() {
-        let item_types = item_types();
-        for verb in VERBS {
-            let listed: Vec<&str> = item_types
-                .iter()
-                .filter(|(_, verbs)| {
-                    verbs
-                        .iter()
-                        .any(|(id, _)| *id == verb.manifest_id)
-                })
-                .map(|(ty, _)| *ty)
-                .collect();
-            assert_eq!(listed, verb.item_types, "item types of {}", verb.manifest_id);
-        }
-        for (i, (ty, verbs)) in item_types.iter().enumerate() {
-            // makeappx /nv lets a repeated ItemType through
-            assert!(
-                item_types[..i]
-                    .iter()
-                    .all(|(seen, _)| seen != ty),
-                "ItemType {ty} listed twice"
-            );
-            assert!(!verbs.is_empty(), "empty ItemType {ty}");
-            for (id, clsid) in verbs {
-                let verb = VERBS
-                    .iter()
-                    .find(|verb| verb.manifest_id == *id)
-                    .unwrap_or_else(|| panic!("manifest verb {id} has no COM class"));
-                assert_eq!(*clsid, verb.clsid, "Clsid of {id} under {ty}");
-            }
-        }
+    fn manifest_registers_one_command_on_every_file_and_folder() {
+        assert_eq!(
+            item_types(),
+            [
+                ("*", vec![(MANIFEST_VERB_ID, COMMAND_CLSID)]),
+                ("Directory", vec![(MANIFEST_VERB_ID, COMMAND_CLSID)]),
+            ]
+        );
     }
 
     /// Every uap3:FileTypeAssociation Name with its FileType extensions, in order.
@@ -489,10 +650,10 @@ mod tests {
             .collect()
     }
 
-    // Open With and the Edit verb offer the same files, and the app routes each one to the image
-    // or video editor by extension
+    // Open With and "Edit with Prisc" offer the same files, and the app routes each one to the
+    // image or video editor by extension
     #[test]
-    fn open_with_covers_exactly_the_edit_verb_types() {
+    fn open_with_covers_exactly_the_editable_extensions() {
         let associations = file_type_associations();
         let names: Vec<&str> = associations
             .iter()
@@ -501,11 +662,15 @@ mod tests {
         assert_eq!(names, ["prisc.image", "prisc.video"]);
         assert_eq!(associations[0].1, [".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
         assert_eq!(associations[1].1, [".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".gif"]);
-        let all: Vec<&str> = associations
+        let all: Vec<String> = associations
             .iter()
-            .flat_map(|(_, types)| types.iter().copied())
+            .flat_map(|(_, types)| types.iter().map(|t| t.to_string()))
             .collect();
-        assert_eq!(all, EDIT.item_types);
+        let editable: Vec<String> = invoke::EDITABLE_EXTENSIONS
+            .iter()
+            .map(|extension| format!(".{extension}"))
+            .collect();
+        assert_eq!(all, editable);
         for block in MANIFEST
             .split("<uap3:FileTypeAssociation")
             .skip(1)
@@ -516,14 +681,12 @@ mod tests {
     }
 
     #[test]
-    fn verbs_have_distinct_identities() {
-        for (i, a) in VERBS.iter().enumerate() {
-            for b in &VERBS[i + 1..] {
-                assert_ne!(a.clsid, b.clsid);
-                assert_ne!(a.manifest_id, b.manifest_id);
-                assert_ne!(a.command, b.command);
-            }
-        }
+    fn commands_have_distinct_identities() {
+        assert_ne!(UPLOAD.canonical_name, EDIT.canonical_name);
+        assert_ne!(UPLOAD.canonical_name, COMMAND_CLSID);
+        assert_ne!(EDIT.canonical_name, COMMAND_CLSID);
+        assert_ne!(UPLOAD.command, EDIT.command);
+        assert_ne!(UPLOAD.toggle, EDIT.toggle);
     }
 
     #[test]
@@ -535,9 +698,9 @@ mod tests {
     }
 
     #[test]
-    fn upload_keeps_its_shipped_clsid() {
+    fn the_command_keeps_its_shipped_clsid() {
         // registered packages and the Win11 menu cache point at it; never change it
-        assert_eq!(UPLOAD.clsid, GUID::from_u128(0x51c48f28_f0df_43ab_9815_0541be51dfd8));
+        assert_eq!(COMMAND_CLSID, GUID::from_u128(0x51c48f28_f0df_43ab_9815_0541be51dfd8));
     }
 
     #[test]
@@ -546,6 +709,112 @@ mod tests {
             .into_iter()
             .map(|class| attribute(class, "Path"))
             .collect();
-        assert_eq!(paths, ["PriscShellExt_{{EXTVERSION}}.dll"; 2]);
+        assert_eq!(paths, ["PriscShellExt_{{EXTVERSION}}.dll"]);
+    }
+
+    /// Takes a CoTaskMem string the shell would free.
+    fn take_co_task_string(pwstr: PWSTR) -> String {
+        let text = unsafe { pwstr.to_string() }.unwrap();
+        unsafe { CoTaskMemFree(Some(pwstr.as_ptr() as *const c_void)) };
+        text
+    }
+
+    #[test]
+    fn the_submenu_enumerates_upload_then_edit() {
+        let commands: IEnumExplorerCommand = SubCommands::new(0).into();
+        let mut titles = Vec::new();
+        let mut names = Vec::new();
+        loop {
+            let mut slot = [None];
+            let mut fetched = 0u32;
+            let hr = unsafe { commands.Next(&mut slot, Some(&mut fetched)) };
+            if fetched == 0 {
+                assert_eq!(hr, S_FALSE);
+                assert!(slot[0].is_none());
+                break;
+            }
+            assert_eq!(hr, S_OK);
+            let command = slot[0].take().unwrap();
+            titles.push(take_co_task_string(unsafe { command.GetTitle(None) }.unwrap()));
+            names.push(unsafe { command.GetCanonicalName() }.unwrap());
+            assert_eq!(unsafe { command.GetFlags() }.unwrap(), ECF_DEFAULT.0 as u32);
+            assert!(unsafe { command.EnumSubCommands() }.is_err());
+        }
+        assert_eq!(titles, ["Upload with Prisc", "Edit with Prisc"]);
+        assert_eq!(names, [UPLOAD.canonical_name, EDIT.canonical_name]);
+
+        // a batch asks for more than there is
+        unsafe { commands.Reset() }.unwrap();
+        let mut slots = [None, None, None];
+        let mut fetched = 0u32;
+        assert_eq!(unsafe { commands.Next(&mut slots, Some(&mut fetched)) }, S_FALSE);
+        assert_eq!(fetched, 2);
+        assert!(slots[0].is_some() && slots[1].is_some() && slots[2].is_none());
+
+        // Skip and Clone keep the position
+        unsafe { commands.Reset() }.unwrap();
+        unsafe { commands.Skip(1) }.unwrap();
+        let clone = unsafe { commands.Clone() }.unwrap();
+        let mut slot = [None];
+        assert_eq!(unsafe { clone.Next(&mut slot, None) }, S_OK);
+        assert_eq!(
+            take_co_task_string(unsafe { slot[0].as_ref().unwrap().GetTitle(None) }.unwrap()),
+            "Edit with Prisc"
+        );
+        unsafe { commands.Skip(5) }.unwrap();
+        let mut slot = [None];
+        assert_eq!(unsafe { commands.Next(&mut slot, None) }, S_FALSE);
+    }
+
+    // Edit is offered only on a selection of editable files; with no selection at all there is
+    // nothing to edit
+    #[test]
+    fn edit_needs_a_selection_and_upload_does_not() {
+        assert!(UPLOAD.applies_to(None));
+        assert!(!EDIT.applies_to(None));
+        let edit: IExplorerCommand = ExplorerCommand::new(Role::Sub(Entry::Edit)).into();
+        assert_eq!(unsafe { edit.GetState(None, false) }.unwrap(), ECS_HIDDEN.0 as u32);
+        let upload: IExplorerCommand = ExplorerCommand::new(Role::Sub(Entry::Upload)).into();
+        assert_eq!(unsafe { upload.GetState(None, false) }.unwrap(), ECS_ENABLED.0 as u32);
+    }
+
+    // the real shell items Explorer hands GetState: attributes and file system paths
+    #[test]
+    fn edit_applies_to_editable_files_only() {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem};
+
+        // S_FALSE when the test thread already joined an apartment is fine too
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("prisc-shell-ext-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+        for file in ["photo.PNG", "clip.mp4", "notes.txt"] {
+            std::fs::write(dir.join(file), b"").unwrap();
+        }
+        let selection = |name: &str| -> IShellItemArray {
+            let path = HSTRING::from(dir.join(name).as_os_str());
+            let item: IShellItem = unsafe { SHCreateItemFromParsingName(&path, None) }.unwrap();
+            unsafe { SHCreateShellItemArrayFromShellItem(&item) }.unwrap()
+        };
+
+        assert!(all_editable(&selection("photo.PNG")));
+        assert!(all_editable(&selection("clip.mp4")));
+        assert!(!all_editable(&selection("notes.txt")));
+        assert!(!all_editable(&selection("folder.png")));
+
+        let edit: IExplorerCommand = ExplorerCommand::new(Role::Sub(Entry::Edit)).into();
+        assert_eq!(
+            unsafe { edit.GetState(&selection("clip.mp4"), false) }.unwrap(),
+            ECS_ENABLED.0 as u32
+        );
+        assert_eq!(
+            unsafe { edit.GetState(&selection("notes.txt"), false) }.unwrap(),
+            ECS_HIDDEN.0 as u32
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

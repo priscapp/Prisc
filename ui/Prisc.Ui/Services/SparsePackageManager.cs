@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Velopack.Locators;
@@ -28,7 +29,7 @@ namespace Prisc.UI
     /// Registration goes through <c>powershell.exe</c> (Add-AppxPackage/Get-AppxPackage): the
     /// plain net11.0 TFM has no WinRT projection for the PackageManager API, and shelling out
     /// keeps it that way. The DLL ships named for the extension crate's own version
-    /// (<c>PriscShellExt_1.1.0.dll</c>, independent of the app version) and is copied out of
+    /// (<c>PriscShellExt_1.2.0.dll</c>, independent of the app version) and is copied out of
     /// <c>current\</c> to the install root under that same name: Explorer's file lock can never
     /// block Velopack's directory swap, an unchanged extension needs no copy at all across app
     /// updates, and a changed one arrives under a fresh filename that a lock on the old copy
@@ -261,6 +262,9 @@ namespace Prisc.UI
                 throw new FileNotFoundException("The shell extension could not be copied to " + installedDll
                                                 + ", so the context menu was not registered.", installedDll);
 
+            // the logos Explorer draws for the package, before the registration that may read them
+            CopyPackageAssetsWindows(root);
+
             // Add-AppxPackage updates in place when the version went up, but re-adding the same
             // version is an error — and the DLL refresh above is all a same-version apply needs.
             var registered = GetRegisteredVersionWindows();
@@ -285,7 +289,7 @@ namespace Prisc.UI
         }
 
         /// <summary>The version-named extension DLL shipped in <c>current\</c> next to the app
-        /// (e.g. <c>PriscShellExt_1.1.0.dll</c>). Its filename doubles as the install-root target
+        /// (e.g. <c>PriscShellExt_1.2.0.dll</c>). Its filename doubles as the install-root target
         /// name and matches the manifest's <c>com:Class Path</c>, both stamped by CI from the
         /// crate version.</summary>
         [SupportedOSPlatform("windows")]
@@ -302,6 +306,78 @@ namespace Prisc.UI
                 throw new FileNotFoundException("No " + DllSearchPattern + " found next to the app; the package ships one per build.");
 
             return best;
+        }
+
+        /// <summary>Copies the package's logos (<c>Assets\</c>) and their <c>resources.pri</c> out
+        /// of the shipped MSIX into the install root. Explorer resolves the package's logo paths
+        /// against its effective location, which for a package with an external location is that
+        /// root, not the package's own folder under WindowsApps: without these copies Prisc has no
+        /// icon in Open With or on the context-menu flyout. The PRI copy is a precaution: the
+        /// targetsize variants it indexes are what keeps the 16 px icon sharp, and the package
+        /// carries the same file. Unchanged files are not rewritten; a file that cannot be written
+        /// is logged and skipped, because a missing logo only costs an icon.</summary>
+        [SupportedOSPlatform("windows")]
+        private static void CopyPackageAssetsWindows(string root)
+        {
+            ZipArchive package;
+            try
+            {
+                package = ZipFile.OpenRead(Path.Combine(AppContext.BaseDirectory, MsixFileName));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("SparsePackageManager: could not read the package's logos: " + ex.Message);
+                return;
+            }
+
+            using var _ = package;
+            foreach (var entry in package.Entries)
+            {
+                if (!IsPackageAsset(entry.FullName))
+                    continue;
+
+                var target = Path.Combine(root, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                try
+                {
+                    if (File.Exists(target) && EntryMatchesFile(entry, target))
+                        continue;
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    entry.ExtractToFile(target, true);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("SparsePackageManager: could not copy " + entry.FullName + " to " + target + ": " + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>Whether an MSIX entry is one <see cref="CopyPackageAssetsWindows"/> copies:
+        /// a file under <c>Assets/</c> or the root <c>resources.pri</c>, never the manifest,
+        /// block map or signature.</summary>
+        public static bool IsPackageAsset(string entryName)
+        {
+            if (String.Equals(entryName, "resources.pri", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            const string assetsPrefix = "Assets/";
+            return entryName.StartsWith(assetsPrefix, StringComparison.OrdinalIgnoreCase)
+                   && entryName.Length > assetsPrefix.Length
+                   && entryName.IndexOf('/', assetsPrefix.Length) < 0
+                   && !entryName.Contains("..", StringComparison.Ordinal);
+        }
+
+        private static bool EntryMatchesFile(ZipArchiveEntry entry, string path)
+        {
+            if (new FileInfo(path).Length != entry.Length)
+                return false;
+
+            using var sha = SHA256.Create();
+            using var entryStream = entry.Open();
+            var entryHash = sha.ComputeHash(entryStream);
+
+            using var fileStream = File.OpenRead(path);
+            return entryHash.AsSpan().SequenceEqual(sha.ComputeHash(fileStream));
         }
 
         /// <summary>Best-effort removal of extension DLLs at the install root other than
