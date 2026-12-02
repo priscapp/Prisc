@@ -11,11 +11,6 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <NoWarn>$(NoWarn);CA2007</NoWarn>
-    <!-- Avalonia 12 turns compiled bindings on by default. Our views bind against
-         runtime-assigned DataContexts and untyped DataTemplate items, none of which carry
-         an x:DataType, so keep the 11.x reflection binding behavior. Annotating the views
-         with x:DataType and flipping this back on is a worthwhile follow-up. -->
-    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.0" />

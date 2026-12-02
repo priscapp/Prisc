@@ -10,6 +10,7 @@
     xmlns:presets="clr-namespace:Prisc.UI.Controls.Presets"
     xmlns:tray="clr-namespace:Prisc.UI.Controls.Tray"
     xmlns:util="clr-namespace:Prisc.Util"
+    x:DataType="local:EditorWindow"
     DragDrop.AllowDrop="True"
     Title="Edit - Prisc"
     Width="1050"

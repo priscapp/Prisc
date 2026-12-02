@@ -41,9 +41,6 @@ namespace Prisc.UI.Controls
         {
             InitializeComponent();
 
-            listStyle.ItemsSource = KeystrokeStyleEditor.StyleOptions;
-            listTheme.ItemsSource = KeystrokeStyleEditor.ThemeOptions;
-
             // the color wells live in item templates, so their presses are caught on the way up
             AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Bubble);
             miniColor.Canceled += (_, _) => colorPopup.IsOpen = false;

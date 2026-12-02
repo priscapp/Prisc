@@ -63,13 +63,15 @@ namespace Prisc.UI.Pages
         {
             InitializeComponent();
 
+            // the group first: set after the page's, it would inherit the view model for a moment
+            // and its bindings (typed to SettingsGeneral, x:DataType) would fail against it
+            UpdatesGroup.DataContext = SettingsRoot.Current.General;
             DataContext = new AboutPageViewModel
             {
                 PriscVersion = "Version " + GetCurrentVersion(),
                 Sections = LoadCredits().Sections,
             };
 
-            UpdatesGroup.DataContext = SettingsRoot.Current.General;
             BindEnumCombo(UpdateIntervalCombo, nameof(SettingsGeneral.UpdateCheckInterval), typeof(UpdateInterval));
             InitializeUpdateGroup();
 

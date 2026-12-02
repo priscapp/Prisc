@@ -1175,14 +1175,8 @@ namespace Prisc.UI
 
             // mirror the original XAML IsChecked pattern: OneWay from the canvas Tool through the
             // ToolTypeConverter, checked iff the active tool equals this button's tool.
-            button.Bind(ToggleButton.IsCheckedProperty, new Binding
-            {
-                Source = drawingCanvas,
-                Path = "Tool",
-                Mode = BindingMode.OneWay,
-                Converter = new ToolTypeConverter(),
-                ConverterParameter = name,
-            });
+            button.Bind(ToggleButton.IsCheckedProperty, CompiledBinding.Create<DrawingCanvas, ToolType>(c => c.Tool,
+                source: drawingCanvas, mode: BindingMode.OneWay, converter: new ToolTypeConverter(), converterParameter: name));
 
             return button;
         }
@@ -2247,12 +2241,8 @@ namespace Prisc.UI
         private void InitStyleFields()
         {
             var fields = new ToolStyleFields(drawingCanvas, ToolStyleFields.CanvasPaths,
-                skill => new Binding(nameof(DrawingCanvas.SubjectSkill))
-                {
-                    Source = drawingCanvas,
-                    Mode = BindingMode.OneWay,
-                    Converter = new FuncValueConverter<Skill, bool>(s => s.HasFlag(skill)),
-                },
+                skill => CompiledBinding.Create<DrawingCanvas, Skill>(c => c.SubjectSkill, source: drawingCanvas,
+                    mode: BindingMode.OneWay, converter: new FuncValueConverter<Skill, bool>(s => s.HasFlag(skill))),
                 OpenColorPicker);
 
             var at = PropertiesBar.Children.IndexOf(canvasBackgroundItem) + 1;

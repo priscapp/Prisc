@@ -198,8 +198,8 @@ namespace Prisc.UI.VideoEditor
         public RelayCommand CommandRender { get; }
 
         /// <summary>The property sidebar's view model. Created eagerly (before the session exists)
-        /// so the XAML can bind to it once and never re-resolve; <see cref="StartPlaybackAsync"/>
-        /// hands it the session.</summary>
+        /// so the constructor hands it to the inspector panel once and it never changes;
+        /// <see cref="StartPlaybackAsync"/> hands it the session.</summary>
         public SelectedItemViewModel Inspector { get; } = new SelectedItemViewModel();
 
         // satisfies the XAML compiler's runtime-loader check (AVLN3001); an editor is only ever
@@ -315,9 +315,13 @@ namespace Prisc.UI.VideoEditor
             };
             CommandRender = new RelayCommand { Executed = _ => RenderClicked(), Text = "_Render" };
 
-            DataContext = this;
-
             InitializeComponent();
+
+            // the inspector first: bound from XAML ({Binding Inspector}) it would inherit this
+            // window as its DataContext until that binding ran, and its bindings (typed to the
+            // view model, x:DataType) would fail against the window meanwhile
+            inspectorPanel.DataContext = Inspector;
+            DataContext = this;
 
             ApplyChrome();
             ApplyToolbarOverflow();

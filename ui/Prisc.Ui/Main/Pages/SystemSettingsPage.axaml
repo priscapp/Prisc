@@ -1,8 +1,10 @@
 ﻿<UserControl
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:config="using:Prisc.Config"
     xmlns:controls="using:Prisc.UI.Controls"
-    x:Class="Prisc.UI.Pages.SystemSettingsPage">
+    x:Class="Prisc.UI.Pages.SystemSettingsPage"
+    x:DataType="config:SettingsGeneral">
 
     <UserControl.Styles>
         <!-- Vertical rhythm matched to the generated settings pages (SettingsControlFactory

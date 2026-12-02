@@ -127,7 +127,7 @@ namespace Prisc.UI
             // gone while Draw on Screen is switched off (SettingsDrawOnScreen.Mode); a binding, so
             // flipping the setting with the strip up takes effect at once
             if (SettingsRoot.Current?.DrawOnScreen is { } drawSettings)
-                _draw.Bind(IsVisibleProperty, new Binding(nameof(SettingsDrawOnScreen.IsEnabled)) { Source = drawSettings });
+                _draw.Bind(IsVisibleProperty, CompiledBinding.Create<SettingsDrawOnScreen, bool>(d => d.IsEnabled, source: drawSettings));
 
             _options = new TrayButton { Glyph = TrayGlyphs.Sliders };
             ToolTip.SetTip(_options, "Options");

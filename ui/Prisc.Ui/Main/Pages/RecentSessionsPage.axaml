@@ -5,7 +5,8 @@
     xmlns:controls="using:Prisc.UI.Controls"
     xmlns:services="using:Prisc.UI.Services"
     xmlns:prisc="using:Prisc"
-    x:Class="Prisc.UI.RecentSessionsPage">
+    x:Class="Prisc.UI.RecentSessionsPage"
+    x:DataType="local:RecentSessionsPage">
 
     <UserControl.Resources>
         <local:UiDateTimeConverter x:Key="ConvUiDateTime" />
@@ -270,7 +271,7 @@
             <!-- VM-side grouping replaces the WPF CollectionViewSource (decision table #52). -->
             <ItemsControl ItemsSource="{Binding Groups}">
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate>
+                    <DataTemplate DataType="local:SessionGroupVm">
                         <StackPanel>
                             <TextBlock Margin="12,8,0,8" Classes="H6" Text="{Binding Name}" />
                             <ListBox Classes="sessions"
@@ -290,7 +291,7 @@
                                     </ItemsPanelTemplate>
                                 </ListBox.ItemsPanel>
                                 <ListBox.ItemTemplate>
-                                    <DataTemplate>
+                                    <DataTemplate DataType="prisc:SessionInfo">
                                         <Grid Background="Transparent"
                                               DoubleTapped="ViewDoubleClick"
                                               ColumnDefinitions="Auto,12,*">

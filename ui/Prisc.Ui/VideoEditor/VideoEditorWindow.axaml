@@ -8,6 +8,7 @@
     xmlns:presets="clr-namespace:Prisc.UI.Controls.Presets"
     xmlns:tl="clr-namespace:Prisc.UI.VideoEditor.Timeline"
     xmlns:ve="clr-namespace:Prisc.UI.VideoEditor"
+    x:DataType="ve:VideoEditorWindow"
     DragDrop.AllowDrop="True"
     Title="Edit Video - Prisc"
     Width="1100"
@@ -826,10 +827,7 @@
                             Text="PROPERTIES" />
                     </Border>
 
-                    <insp:InspectorPanel
-                        x:Name="inspectorPanel"
-                        Grid.Row="1"
-                        DataContext="{Binding Inspector}" />
+                    <insp:InspectorPanel x:Name="inspectorPanel" Grid.Row="1" />
                 </Grid>
             </Border>
 

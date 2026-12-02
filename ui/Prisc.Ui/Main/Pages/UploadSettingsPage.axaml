@@ -2,8 +2,11 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:conv="using:Prisc.UI.Converters"
+    xmlns:config="using:Prisc.Config"
     xmlns:controls="using:Prisc.UI.Controls"
-    x:Class="Prisc.UI.Pages.UploadSettingsPage">
+    xmlns:prisc="using:Prisc"
+    x:Class="Prisc.UI.Pages.UploadSettingsPage"
+    x:DataType="config:SettingsUpload">
 
     <UserControl.Resources>
         <conv:StreamToBitmapConverter x:Key="Stream2Bitmap" />
@@ -138,7 +141,7 @@
 
                 <ItemsControl ItemsSource="{Binding Providers}">
                     <ItemsControl.ItemTemplate>
-                        <DataTemplate>
+                        <DataTemplate DataType="config:UploadProviderInfo">
                             <Border Classes="providerItem" DoubleTapped="ProviderDoubleTapped">
                                 <DockPanel>
                                     <!-- the switch stays outside the dimmed part: it is the control
@@ -259,7 +262,7 @@
                                                     Spacing="8">
                                             <ToggleButton Classes="lightning"
                                                           IsVisible="{Binding SupportsAcceleration}"
-                                                          IsChecked="{Binding Provider.AccelerateUploads}"
+                                                          IsChecked="{Binding ((prisc:IAccelerateProvider)Provider).AccelerateUploads}"
                                                           ToolTip.Tip="Route uploads through clwd.app so the link is ready instantly"
                                                           AutomationProperties.Name="Accelerate uploads">
                                                 <!-- no explicit Width: Avalonia pins uniformly-stretched geometry to the

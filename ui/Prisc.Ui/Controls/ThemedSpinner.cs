@@ -140,13 +140,13 @@ namespace Prisc.UI.Controls
             if (_compact != null)
             {
                 // Model units throughout: the compact spinner does its own display scaling.
-                Bind(_compact, CompactSpinner.ValueProperty, nameof(Value), BindingMode.TwoWay);
-                Bind(_compact, CompactSpinner.SpinAmountProperty, nameof(SpinAmount));
-                Bind(_compact, CompactSpinner.MinProperty, nameof(Min));
-                Bind(_compact, CompactSpinner.MaxProperty, nameof(Max));
-                Bind(_compact, CompactSpinner.SnapToWholeNumberProperty, nameof(SnapToWholeNumber));
-                Bind(_compact, CompactSpinner.SuffixProperty, nameof(Suffix));
-                Bind(_compact, CompactSpinner.DisplayScaleProperty, nameof(DisplayScale));
+                _compact[!!CompactSpinner.ValueProperty] = this[!!ValueProperty];
+                _compact[!CompactSpinner.SpinAmountProperty] = this[!SpinAmountProperty];
+                _compact[!CompactSpinner.MinProperty] = this[!MinProperty];
+                _compact[!CompactSpinner.MaxProperty] = this[!MaxProperty];
+                _compact[!CompactSpinner.SnapToWholeNumberProperty] = this[!SnapToWholeNumberProperty];
+                _compact[!CompactSpinner.SuffixProperty] = this[!SuffixProperty];
+                _compact[!CompactSpinner.DisplayScaleProperty] = this[!DisplayScaleProperty];
             }
 
             if (_modern != null)
@@ -155,10 +155,6 @@ namespace Prisc.UI.Controls
             SyncModern();
             SyncVisibility();
         }
-
-        private void Bind(AvaloniaObject target, AvaloniaProperty property, string path,
-                          BindingMode mode = BindingMode.OneWay)
-            => target.Bind(property, new Binding(path) { Source = this, Mode = mode });
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
