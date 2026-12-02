@@ -56,10 +56,13 @@ Requires Windows 10+ or macOS 13.4+.
 <p align="center"><a href="https://prisc.app/features/video-editor"><img src="assets/readme/video-editor.webp" alt="The video editor plays a recording through a 1.5× zoom and a 2× speed stretch" width="720"></a></p>
 
 - **Zoom and speed.** Zoom in where it matters, and skip the boring parts at up to 10×.
-- **Restyle it after you record.** Cursor packs, click effects and live keystroke overlays, all changeable later.
+- **Edit like an editor.** Select several clips, cut, copy and paste them, and group tracks so they move together.
+- **Restyle it after you record.** Cursor smoothing, cursor packs, click effects and live keystroke overlays, all changeable later.
 - **Backgrounds in one click.** Rounded corners, shadow and a backdrop that makes any recording look finished.
 - **On-device AI.** The Speech Enhancer cleans up your voice and background removal cuts out your webcam, on your own GPU.
 - **What you see is what you get.** The preview and the export match frame for frame, and it saves as you go.
+- **Render in one click.** Share, Best quality, Small file or a preset of your own.
+- **Open any video.** MP4, MOV, WebM, MKV and AVI open as editable sessions.
 
 **[Learn more about the video editor →](https://prisc.app/features/video-editor)**
 
@@ -75,6 +78,7 @@ Requires Windows 10+ or macOS 13.4+.
 - **Cursor you can restyle.** The cursor, clicks and keystrokes are recorded as data, so you can change them after you stop.
 - **Up to 240 fps.** Smooth enough for fast-moving demos, with a live frame counter as you record.
 - **Crash-safe.** Hardware encoding when your GPU has it, and a power cut doesn't cost you the recording.
+- **GIF or WebP.** Any recording becomes a GIF, or a full-color animated WebP that is much smaller, from Recents.
 
 **[Learn more about screen recording →](https://prisc.app/features/screen-recording)**
 
@@ -169,6 +173,8 @@ Requires Windows 10+ or macOS 13.4+.
 - **15 tools, one key each.** <kbd>R</kbd> for a rectangle, <kbd>A</kbd> for an arrow, <kbd>O</kbd> to hide a password.
 - **Objects stay editable.** Move, restyle or delete anything you drew, at any point.
 - **Sessions autosave.** Restart your PC and your open editors come back, annotations intact.
+- **Save presets.** PNG, lossless WebP, WebP or a JPEG under 1 MB in one click, or save your own format, size and quality as a preset.
+- **Open any image.** PNG, JPEG, WebP and BMP open right in the editor. On Windows 11, right-click and choose **Edit with Prisc**.
 - **Pin it on top** so a capture stays visible while you work.
 
 **[Learn more about the image editor →](https://prisc.app/features/image-editor)**
