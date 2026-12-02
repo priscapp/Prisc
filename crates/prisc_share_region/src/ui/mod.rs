@@ -109,6 +109,7 @@ pub struct UiConfig {
     /// Fill of the prompt's OK button, 0xRRGGBB; `None` keeps the built-in
     /// colour. Windows only: the AppKit prompt uses a native NSButton, which
     /// takes the system accent and ignores this.
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // read only by the win32 prompt
     pub accent: Option<u32>,
 }
 

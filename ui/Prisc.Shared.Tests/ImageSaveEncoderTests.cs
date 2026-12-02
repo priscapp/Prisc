@@ -92,7 +92,7 @@ namespace Prisc.Shared.Tests
         public void Encodes_TheFormatThePresetNames(ImageSaveFormat format, bool lossless, SKEncodedImageFormat expected)
         {
             using var source = Screenshot(320, 200);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = format, Lossless = lossless, Quality = 80 });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = format, Lossless = lossless, Quality = 80 }, cancellationToken: TestContext.Current.CancellationToken);
 
             using var codec = Open(result.Data);
             Assert.NotNull(codec);
@@ -115,7 +115,7 @@ namespace Prisc.Shared.Tests
                          new ImageSavePreset { Format = ImageSaveFormat.WebP, Lossless = true },
                      })
             {
-                var result = ImageSaveEncoder.Encode(source, preset);
+                var result = ImageSaveEncoder.Encode(source, preset, cancellationToken: TestContext.Current.CancellationToken);
                 using var decoded = SKBitmap.Decode(result.Data);
                 Assert.Equal(0, decoded.GetPixel(2, 2).Alpha);
                 Assert.Equal(source.GetPixel(100, 60), decoded.GetPixel(100, 60));
@@ -127,7 +127,7 @@ namespace Prisc.Shared.Tests
         public void LossyWebP_KeepsTransparency()
         {
             using var source = Screenshot(200, 120, transparentMargin: true);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.WebP, Quality = 90 });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.WebP, Quality = 90 }, cancellationToken: TestContext.Current.CancellationToken);
 
             using var decoded = SKBitmap.Decode(result.Data);
             Assert.Equal(0, decoded.GetPixel(2, 2).Alpha);
@@ -139,7 +139,7 @@ namespace Prisc.Shared.Tests
         {
             using var source = Screenshot(200, 120, transparentMargin: true);
             var background = Color.FromRgb(0x10, 0xA0, 0x30);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 95, JpegBackground = background });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 95, JpegBackground = background }, cancellationToken: TestContext.Current.CancellationToken);
 
             using var decoded = SKBitmap.Decode(result.Data);
             var corner = decoded.GetPixel(3, 3);
@@ -153,7 +153,7 @@ namespace Prisc.Shared.Tests
         public void Jpeg_DefaultBackground_IsWhite()
         {
             using var source = Screenshot(64, 64, transparentMargin: true);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 95 });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 95 }, cancellationToken: TestContext.Current.CancellationToken);
 
             using var decoded = SKBitmap.Decode(result.Data);
             var corner = decoded.GetPixel(2, 2);
@@ -177,7 +177,7 @@ namespace Prisc.Shared.Tests
         public void Scale_ResizesTheEncodedImage()
         {
             using var source = Screenshot(400, 300);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Png, ScalePercent = 25 });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Png, ScalePercent = 25 }, cancellationToken: TestContext.Current.CancellationToken);
 
             using var codec = Open(result.Data);
             Assert.Equal(100, codec.Info.Width);
@@ -191,9 +191,9 @@ namespace Prisc.Shared.Tests
             using var source = Screenshot(1920, 1080);
             var presets = ImageSavePreset.CreateBuiltIns();
 
-            var png = ImageSaveEncoder.Encode(source, presets[0]).Data.Length;
-            var lossless = ImageSaveEncoder.Encode(source, presets[1]).Data.Length;
-            var balanced = ImageSaveEncoder.Encode(source, presets[2]).Data.Length;
+            var png = ImageSaveEncoder.Encode(source, presets[0], cancellationToken: TestContext.Current.CancellationToken).Data.Length;
+            var lossless = ImageSaveEncoder.Encode(source, presets[1], cancellationToken: TestContext.Current.CancellationToken).Data.Length;
+            var balanced = ImageSaveEncoder.Encode(source, presets[2], cancellationToken: TestContext.Current.CancellationToken).Data.Length;
             _output.WriteLine($"png {png / 1024} KB, webp lossless {lossless / 1024} KB, webp q80 {balanced / 1024} KB");
 
             Assert.True(lossless < png, "lossless WebP should beat PNG");
@@ -206,12 +206,12 @@ namespace Prisc.Shared.Tests
         {
             // a smooth image a quality drop alone can bring under the limit
             using var source = Screenshot(800, 600);
-            var full = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 98 }).Data.Length;
-            var atFloor = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = ImageSaveEncoder.MinQuality }).Data.Length;
+            var full = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 98 }, cancellationToken: TestContext.Current.CancellationToken).Data.Length;
+            var atFloor = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = ImageSaveEncoder.MinQuality }, cancellationToken: TestContext.Current.CancellationToken).Data.Length;
             Assert.True(atFloor < full);
 
             var limitKB = (int)((atFloor + full) / 2 / 1024);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 98, MaxFileSizeKB = limitKB });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, Quality = 98, MaxFileSizeKB = limitKB }, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(result.FitsSizeLimit);
             Assert.True(result.Data.Length <= limitKB * 1024);
@@ -231,7 +231,7 @@ namespace Prisc.Shared.Tests
             var preset = new ImageSavePreset { Format = format, Lossless = lossless, Quality = 90, MaxFileSizeKB = 200 };
 
             var sw = Stopwatch.StartNew();
-            var result = ImageSaveEncoder.Encode(source, preset);
+            var result = ImageSaveEncoder.Encode(source, preset, cancellationToken: TestContext.Current.CancellationToken);
             _output.WriteLine($"{format}{(lossless ? " lossless" : "")}: {result.Width}x{result.Height} q{result.Quality} {result.Data.Length / 1024} KB in {result.Attempts} encodes, {sw.ElapsedMilliseconds} ms");
 
             Assert.True(result.FitsSizeLimit);
@@ -252,7 +252,7 @@ namespace Prisc.Shared.Tests
         public void SizeLimit_ThatCannotBeMet_ReportsTheSmallestTry()
         {
             using var source = Noise(800, 800);
-            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Png, MaxFileSizeKB = 1 });
+            var result = ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Png, MaxFileSizeKB = 1 }, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.False(result.FitsSizeLimit);
             Assert.NotNull(result.Data);
@@ -268,7 +268,7 @@ namespace Prisc.Shared.Tests
             var spaceSaver = ImageSavePreset.CreateBuiltIns()[3];
 
             var sw = Stopwatch.StartNew();
-            var result = ImageSaveEncoder.Encode(source, spaceSaver);
+            var result = ImageSaveEncoder.Encode(source, spaceSaver, cancellationToken: TestContext.Current.CancellationToken);
             _output.WriteLine($"{result.Width}x{result.Height} q{result.Quality} {result.Data.Length / 1024} KB in {result.Attempts} encodes, {sw.ElapsedMilliseconds} ms");
 
             Assert.True(result.FitsSizeLimit);
@@ -298,7 +298,7 @@ namespace Prisc.Shared.Tests
             using var source = Noise(300, 300);
             double last = -1;
             var progress = new SyncProgress(v => last = v);
-            ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, MaxFileSizeKB = 20 }, progress);
+            ImageSaveEncoder.Encode(source, new ImageSavePreset { Format = ImageSaveFormat.Jpeg, MaxFileSizeKB = 20 }, progress, TestContext.Current.CancellationToken);
             Assert.Equal(1, last);
         }
 

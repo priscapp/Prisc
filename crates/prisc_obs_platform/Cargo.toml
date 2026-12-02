@@ -10,8 +10,6 @@ license.workspace = true
 # themselves, off Linux only (HELPER_PROTOCOL.md §3.4).
 prisc_desktop = { workspace = true }
 prisc_shared = { workspace = true }
-# The physical mouse-button state for the input-capture frame rows, shared with the hook.
-prisc_platform = { workspace = true }
 prisc_obs = { workspace = true }
 prisc_obs_sys = { workspace = true }
 
@@ -19,6 +17,9 @@ prisc_obs_sys = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# The physical mouse-button state for the input-capture frame rows, shared with the hook
+# (windows.rs; macOS reads CGEventSourceButtonState directly).
+prisc_platform = { workspace = true }
 # The window list, monitors, DXGI outputs and cursor reads come through
 # prisc_desktop, which declares its own features.
 windows = { workspace = true, features = [

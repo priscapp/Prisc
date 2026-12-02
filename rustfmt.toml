@@ -1,8 +1,5 @@
 max_width = 140
 # use_small_heuristics = "Max"
-indent_style = "Visual"
-unstable_features = true
-format_strings = true
 chain_width = 45
 struct_lit_width = 0
 # struct_variant_width = 0

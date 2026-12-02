@@ -79,8 +79,9 @@ fn wait_for_deps(obs_src: &Path) -> PathBuf {
     loop {
         // Headers for the bindings, import libraries / dylibs for the link.
         if let Some(found) = prisc_build_support::target_obs_deps_bundle(obs_src, &["include/libavcodec", "lib"]) {
-            println!(
-                "cargo:warning=prisc_ffmpeg_sys: using obs-deps bundle {}",
+            // Status, not a warning: cargo shows a build script's stderr with -vv or on failure.
+            eprintln!(
+                "prisc_ffmpeg_sys: using obs-deps bundle {}",
                 found.display()
             );
             return found;

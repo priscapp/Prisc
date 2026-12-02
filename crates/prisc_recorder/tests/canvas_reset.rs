@@ -19,7 +19,6 @@
 
 use prisc_obs::context::ObsContext;
 use prisc_obs::scene::ObsScene;
-use prisc_obs::source::ObsSource;
 use prisc_obs::video::VideoInfo;
 
 fn video(w: u32, h: u32) -> VideoInfo {
@@ -53,10 +52,13 @@ fn placement_after_canvas_reset_is_exact() {
         .reset_video(&video(1280, 720))
         .expect("first video reset");
 
-    // Any source will do for the transform. "scene" is built into libobs,
-    // so no plugin has to load.
+    // Any source will do for the transform. A scene is built into libobs, so
+    // no plugin has to load; made with ObsScene rather than
+    // `ObsSource::create("scene", ..)`, which gives libobs no canvas for it and
+    // logs a warning.
     let scene = ObsScene::create("main").unwrap();
-    let source = ObsSource::create("scene", "stand-in", None).expect("scene source");
+    let stand_in = ObsScene::create("stand-in").unwrap();
+    let source = stand_in.source();
     // `early` is placed on the placeholder canvas: the pre-fix recorder.
     // `item` is added there too but placed after the reset: the fix.
     let early = scene.add(&source);
