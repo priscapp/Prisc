@@ -44,11 +44,11 @@ namespace Prisc.Drawing.Benchmarks
             int ellipses = (int)(0.15 * n);
             int arrows = (int)(0.15 * n);
             int lines = (int)(0.15 * n);
-            int polys = (int)(0.10 * n);
+            int strokes = (int)(0.10 * n);
             int texts = (int)(0.10 * n);
             int counts = (int)(0.025 * n);
             int filled = (int)(0.025 * n);
-            int placed = rects + ellipses + arrows + lines + polys + texts + counts + filled;
+            int placed = rects + ellipses + arrows + lines + strokes + texts + counts + filled;
             rects += Math.Max(0, n - placed); // remainder → rects
 
             int cols = (int)Math.Ceiling(Math.Sqrt(Math.Max(1, n)));
@@ -94,14 +94,20 @@ namespace Prisc.Drawing.Benchmarks
                 canvas.GraphicsList.Add(new GraphicLine(NextColor(), NextWidth(),
                     p, new Point(p.X + 60 + rnd.Next(60), p.Y + 40 + rnd.Next(40))));
             }
-            for (int k = 0; k < polys; k++)
+            for (int k = 0; k < strokes; k++)
             {
+                // freehand brush strokes: an 80-sample random walk (incl. the origin) kept inside
+                // a 120×120 box, ~8 ms apart like a real pointer stream
                 var p = Cell(ref idx);
-                var poly = new GraphicPolyLine(NextColor(), NextWidth(), p);
-                for (int j = 1; j < 80; j++) // 80 points total incl start
-                    poly.AddPoint(new Point(p.X + rnd.Next(120), p.Y + rnd.Next(120)));
-                poly.EndDrawing(true);
-                canvas.GraphicsList.Add(poly);
+                var samples = new GraphicBrush.Sample[80];
+                double x = 0, y = 0;
+                for (int j = 1; j < samples.Length; j++)
+                {
+                    x = Math.Clamp(x + rnd.Next(-12, 13), 0, 120);
+                    y = Math.Clamp(y + rnd.Next(-12, 13), 0, 120);
+                    samples[j] = new GraphicBrush.Sample(new Point(x, y), j * 8);
+                }
+                canvas.GraphicsList.Add(new GraphicBrush(NextColor(), NextWidth(), p) { Samples = samples });
             }
             for (int k = 0; k < texts; k++)
             {

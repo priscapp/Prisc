@@ -42,7 +42,6 @@ namespace Prisc.Drawing.History
         private static readonly IFieldCodec _point = new PointCodec();
         private static readonly IFieldCodec _size = new SizeCodec();
         private static readonly IFieldCodec _rect = new RectCodec();
-        private static readonly IFieldCodec _pointList = new PointListCodec();
         private static readonly IFieldCodec _obscuredShapes = new ObscuredShapeArrayCodec();
         private static readonly IFieldCodec _pathAnchors = new PathAnchorArrayCodec();
         private static readonly IFieldCodec _brushSamples = new BrushSampleArrayCodec();
@@ -53,7 +52,6 @@ namespace Prisc.Drawing.History
             if (fieldType == typeof(Point)) return _point;
             if (fieldType == typeof(Size)) return _size;
             if (fieldType == typeof(Rect)) return _rect;
-            if (fieldType == typeof(List<Point>)) return _pointList;
             if (fieldType == typeof(GraphicImage.ObscuredShape[])) return _obscuredShapes;
             if (fieldType == typeof(PathAnchor[])) return _pathAnchors;
             if (fieldType == typeof(GraphicBrush.Sample[])) return _brushSamples;
@@ -154,50 +152,6 @@ namespace Prisc.Drawing.History
             {
                 if (!AreEqual(before, after))
                     changes.Add(prefix);
-            }
-        }
-
-        /// <summary>
-        /// GraphicPolyLine._points (the legacy pencil — no tool creates these any more, but saved
-        /// strokes still load and edit). Serializes as a JSON array of "x,y" string leaves, which
-        /// DiffChildren keys positionally: per-element changes are "prefix/item.N"; a length
-        /// change reports one "item.N" per index present on only one side; a null↔instance
-        /// transition is a structure change reported as the bare field path.
-        /// </summary>
-        private sealed class PointListCodec : IFieldCodec
-        {
-            public object Capture(object value) => value == null ? null : new List<Point>((List<Point>)value);
-
-            public bool AreEqual(object before, object after)
-            {
-                var b = (List<Point>)before;
-                var a = (List<Point>)after;
-                if (b == null || a == null) return ReferenceEquals(b, a);
-                if (b.Count != a.Count) return false;
-                for (int i = 0; i < b.Count; i++)
-                    if (!PointEquals(b[i], a[i]))
-                        return false;
-                return true;
-            }
-
-            public void EmitPaths(string prefix, object before, object after, SortedSet<string> changes)
-            {
-                var b = (List<Point>)before;
-                var a = (List<Point>)after;
-                if (b == null || a == null)
-                {
-                    if (!ReferenceEquals(b, a))
-                        changes.Add(prefix); // null ↔ [] / [..] is a structure change → one path
-                    return;
-                }
-
-                int min = Math.Min(b.Count, a.Count);
-                int max = Math.Max(b.Count, a.Count);
-                for (int i = 0; i < min; i++)
-                    if (!PointEquals(b[i], a[i]))
-                        changes.Add(prefix + "/item." + i);
-                for (int i = min; i < max; i++)
-                    changes.Add(prefix + "/item." + i);
             }
         }
 

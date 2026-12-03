@@ -17,11 +17,11 @@ namespace Prisc.Drawing.Tests
     /// Pins the in-place undo restore of every graphic type (final-design §B.4 / risk #2): after a
     /// field is mutated, committed and undone, the SAME live instance — caches and all — must
     /// behave exactly like a graphic freshly deserialized from the pre-mutation snapshot. A missed
-    /// transient/cache invalidation in <c>OnFieldsRestored</c> (a stale fitted polyline geometry, a
-    /// stale image obscure overlay, a stale cached bounds) would surface here as a Bounds or
-    /// hit-test divergence from the fresh reference. The two caches that live OUTSIDE the
-    /// RenderCache sidecar — polyline <c>_final</c> and image <c>_imageObscured</c>, which the
-    /// conservative bare-raise clear does not touch — are asserted directly.
+    /// transient/cache invalidation in <c>OnFieldsRestored</c> (a stale image obscure overlay, a
+    /// stale cached bounds) would surface here as a Bounds or hit-test divergence from the fresh
+    /// reference. The cache that lives OUTSIDE the RenderCache sidecar — image
+    /// <c>_imageObscured</c>, which the conservative bare-raise clear does not touch — is asserted
+    /// directly.
     /// </summary>
     public class InPlaceRestoreTests
     {
@@ -32,12 +32,6 @@ namespace Prisc.Drawing.Tests
 
         private static readonly DpiScale Dpi = new DpiScale(1, 1);
 
-        private static readonly FieldInfo PolyPoints =
-            typeof(GraphicPolyLine).GetField("_points", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly FieldInfo PolyFinal =
-            typeof(GraphicPolyLine).GetField("_final", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly MethodInfo PolyBuildFinal =
-            typeof(GraphicPolyLine).GetMethod("BuildFinalGeometry", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ImgObscured =
             typeof(GraphicImage).GetField("_imageObscured", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ImgSource =
@@ -105,76 +99,6 @@ namespace Prisc.Drawing.Tests
         {
             var g = new GraphicCount(Colors.Black, 2, new Point(60, 60), "3");
             RunTypeParity(g, () => g.FontSize = 36, "count");
-        }
-
-        // ====================================================================
-        // PolyLine — the fitted geometry (_final, a [Transient] field OUTSIDE the RenderCache) must
-        // be dropped when the recorded points are restored (final-design §B.4, spec callout)
-        // ====================================================================
-
-        [AvaloniaFact]
-        public void PolyLine_UndoOfPointsEdit_DropsFinalGeometry_AndRestoresPointsAndBounds()
-        {
-            var canvas = new DrawingCanvas { Tool = ToolType.None };
-            var poly = new GraphicPolyLine(Colors.Blue, 3, new Point(10, 10));
-            poly.AddPoint(new Point(40, 15));
-            poly.AddPoint(new Point(70, 50));
-            poly.EndDrawing(true);
-            canvas.GraphicsList.Add(poly);
-            canvas.AddCommandToHistory(false);
-
-            var stateA = GraphicsSerializer.SerializeToUtf8Bytes(new[] { (GraphicBase)poly });
-            var pointsA = ((List<Point>)PolyPoints.GetValue(poly)).ToList();
-
-            // mutate the recorded points (no raise of their own — ride along with a LineWidth raise,
-            // exactly as the tools commit a point edit) and rebuild _final so it now reflects state B
-            var pts = (List<Point>)PolyPoints.GetValue(poly);
-            pts.Add(new Point(400, 300));
-            poly.LineWidth += 1;
-            PolyBuildFinal.Invoke(poly, null);
-            _ = poly.Bounds; // warm the (state-B) cached bounds off the rebuilt geometry
-            canvas.AddCommandToHistory(false);
-
-            canvas.Undo();
-
-            // OnFieldsRestored must have dropped the stale fitted geometry so it rebuilds from the
-            // restored points; a broken override would leave state B's _final in place
-            Assert.Null(PolyFinal.GetValue(poly));
-            Assert.Equal(pointsA, (List<Point>)PolyPoints.GetValue(poly));
-
-            var fresh = (GraphicPolyLine)Fresh(stateA);
-            Assert.True(RectClose(poly.Bounds, fresh.Bounds, 1e-6),
-                        $"polyline bounds mismatch: restored={poly.Bounds} fresh={fresh.Bounds}");
-        }
-
-        [AvaloniaFact]
-        public void PolyLine_UndoOfMove_BoundsCorrectWithoutRender()
-        {
-            // Regression: ComputeBounds used to trust whatever fitted transform `_final` carried.
-            // After a render → Move → commit → render → Undo, the first Bounds read (before any
-            // further render pass refits) froze the PRE-UNDO moved rect into CachedBounds, poisoning
-            // ContentBounds, shadow placement and the export crop until the next edit. ComputeBounds
-            // must refit to the CURRENT UnrotatedBounds itself (EnsureFittedTransform).
-            var canvas = new DrawingCanvas { Tool = ToolType.None };
-            var poly = new GraphicPolyLine(Colors.Blue, 3, new Point(10, 10));
-            poly.AddPoint(new Point(40, 15));
-            poly.AddPoint(new Point(70, 50));
-            poly.EndDrawing(true);
-            canvas.GraphicsList.Add(poly);
-            canvas.AddCommandToHistory(false);
-
-            using (canvas.GraphicsList.DrawGraphicsToBitmap(Brushes.White)) { } // force a render fit
-            var preMoveLeft = poly.Bounds.Left;
-
-            poly.Move(300, 0);
-            canvas.AddCommandToHistory(false);
-            using (canvas.GraphicsList.DrawGraphicsToBitmap(Brushes.White)) { } // refit at the moved position
-
-            canvas.Undo();
-
-            // WITHOUT rendering again: the first cold Bounds read must reflect the restored position
-            Assert.True(Math.Abs(poly.Bounds.Left - preMoveLeft) <= 1.0,
-                        $"post-undo Bounds.Left={poly.Bounds.Left} expected ~{preMoveLeft} (stale fitted transform)");
         }
 
         // ====================================================================

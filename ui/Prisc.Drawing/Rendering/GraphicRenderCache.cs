@@ -12,17 +12,16 @@ namespace Prisc.Drawing.Rendering
     /// PORT NOTE (cache slots): a ported graphic stores its expensive derived objects here, never
     /// in fields of its own (new fields would leak into the serialization contract unless marked
     /// [Transient]). Slot assignments by type:
-    ///   GraphicLine      → Geometry (LineGeometry) + GeometryBounds (stroke-widened bounds)
+    ///   GraphicLine      → Geometry (LineGeometry)
     ///   GraphicArrow     → SecondaryGeometry (tip triangle); Geometry = the full-line Contains
     ///                      corridor (inherited straight LineGeometry, or the curved bezier when
     ///                      CurveOffset != 0); TertiaryGeometry = the shortened drawn shaft, curved
-    ///                      arrows only; GeometryBounds unused (bounds via CachedBounds; a straight
-    ///                      shaft is scalar math + DrawLine and needs no slot)
+    ///                      arrows only (bounds via CachedBounds; a straight shaft is scalar
+    ///                      math + DrawLine and needs no slot)
     ///   GraphicMeasure   → SecondaryGeometry (both end ticks in one open figure) + Text/TextKey
     ///                      (the length/angle label, keyed on the label string); Geometry =
     ///                      inherited GraphicLine full-line Contains corridor
     ///   GraphicEllipse   → Geometry (EllipseGeometry for Contains)
-    ///   GraphicPolyLine  → GeometryBounds (fitted render bounds) + GeometryTransform (mapping)
     ///   GraphicPath      → Geometry (open/closed cubic path shared by Bounds/Contains/DrawObject)
     ///   GraphicBrush     → Geometry (the outline's tail figure) + SecondaryGeometry (the settled
     ///                      chunks, one NonZero group), both local to Origin, so Move keeps them;
@@ -30,8 +29,7 @@ namespace Prisc.Drawing.Rendering
     ///   GraphicText/Count→ Text (FormattedText) + TextKey (its input tuple); Count also uses
     ///                      Geometry for its ellipse hit geometry
     /// Fill slots lazily inside Bounds/Contains/DrawObject; NEVER raise PropertyChanged while
-    /// filling — Avalonia forbids invalidation during render (the polyline "_final" rule,
-    /// generalized to the whole pass).
+    /// filling — Avalonia forbids invalidation during render.
     /// </summary>
     internal sealed class GraphicRenderCache
     {
@@ -42,8 +40,6 @@ namespace Prisc.Drawing.Rendering
         public Geometry Geometry;
         public Geometry SecondaryGeometry;
         public Geometry TertiaryGeometry;
-        public Rect? GeometryBounds;
-        public MatrixTransform GeometryTransform;
 
         // ---- Text aspect ----
         public FormattedText Text;
@@ -62,8 +58,6 @@ namespace Prisc.Drawing.Rendering
                 Geometry = null;
                 SecondaryGeometry = null;
                 TertiaryGeometry = null;
-                GeometryBounds = null;
-                GeometryTransform = null;
             }
 
             if ((aspects & InvalidationAspects.Text) != 0)

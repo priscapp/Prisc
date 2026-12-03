@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Headless.XUnit;
@@ -20,6 +18,8 @@ namespace Prisc.Drawing.Tests
     /// concrete graphic types that build knew, with their full persisted field lists; it must never
     /// be regenerated from the current serializer (that would test the serializer against itself),
     /// and types added since get their own literal fixtures rather than being spliced into it.
+    /// One of the nine, the legacy pencil (GraphicPolyLine), has since been removed: its element
+    /// stays in the fixture and must be dropped on load while every other element still loads.
     /// </summary>
     public class SessionFileCompatTests
     {
@@ -46,7 +46,7 @@ namespace Prisc.Drawing.Tests
             """;
 
         [AvaloniaFact]
-        public void OldBuildGraphicsJson_RestoresAllNineTypes_InOrder_WithoutRaising()
+        public void OldBuildGraphicsJson_RestoresAllRemainingTypes_InOrder_DropsPolyLine_WithoutRaising()
         {
             var canvas = new DrawingCanvas();
             int raises = 0;
@@ -58,11 +58,13 @@ namespace Prisc.Drawing.Tests
             Assert.Equal(Color.Parse("#FF1E1E1E"), canvas.ArtworkBackground);
             Assert.False(canvas.CommandUndo.CanExecute(null)); // loaded state IS the undo baseline
 
-            // z-order (list order) preserved exactly as written
+            // z-order (list order) preserved exactly as written, minus the legacy pencil stroke:
+            // GraphicPolyLine no longer exists, so its element ("fixture-poly", between the arrow
+            // and the text) is dropped and nothing else is lost or reordered
             Assert.Equal(new[]
             {
                 "fixture-rect", "fixture-filled", "fixture-ellipse", "fixture-line", "fixture-arrow",
-                "fixture-poly", "fixture-text", "fixture-count", "fixture-image",
+                "fixture-text", "fixture-count", "fixture-image",
             }, canvas.GraphicsList.Select(g => g.Id).ToArray());
 
             var rect = Assert.IsType<GraphicRectangle>(canvas.GraphicsList[0]);
@@ -97,12 +99,7 @@ namespace Prisc.Drawing.Tests
             // must fall back to the field initializer, i.e. an unchanged straight arrow
             Assert.Equal(0, arrow.CurveOffset);
 
-            var poly = Assert.IsType<GraphicPolyLine>(canvas.GraphicsList[5]);
-            var pointsField = typeof(GraphicPolyLine).GetField("_points", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.Equal(new[] { new Point(10, 10), new Point(40, 15), new Point(70, 50) },
-                         (List<Point>)pointsField.GetValue(poly));
-
-            var text = Assert.IsType<GraphicText>(canvas.GraphicsList[6]);
+            var text = Assert.IsType<GraphicText>(canvas.GraphicsList[5]);
             Assert.Equal("Hello\r\nWorld", text.Body);
             Assert.Equal("Arial", text.FontName);
             Assert.Equal(18, text.FontSize);
@@ -112,10 +109,10 @@ namespace Prisc.Drawing.Tests
             Assert.Equal(40, text.Left, 9); // Right/Bottom re-derive from the measured text
             Assert.False(text.Editing);
 
-            var count = Assert.IsType<GraphicCount>(canvas.GraphicsList[7]);
+            var count = Assert.IsType<GraphicCount>(canvas.GraphicsList[6]);
             Assert.Equal("7", count.Body);
 
-            var image = Assert.IsType<GraphicImage>(canvas.GraphicsList[8]);
+            var image = Assert.IsType<GraphicImage>(canvas.GraphicsList[7]);
             Assert.Equal(@"C:\sessions\abc\desktop.png", image.BitmapFilePath);
             Assert.Equal(@"C:\sessions\abc\cursor.png", image.CursorFilePath);
             Assert.Equal(new PixelRect(40, 50, 32, 32), image.CursorPosition);
@@ -140,7 +137,7 @@ namespace Prisc.Drawing.Tests
 
             canvas.Undo();
             Assert.Equal(Colors.Red, rect.ObjectColor);
-            Assert.Equal(9, canvas.GraphicsList.Count);
+            Assert.Equal(8, canvas.GraphicsList.Count);
         }
 
         // graphic types added AFTER the pre-rebuild build cannot appear in the frozen fixture above,

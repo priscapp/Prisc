@@ -633,8 +633,8 @@ namespace Prisc.Drawing
             _toolStore[ToolType.Ellipse] = Desc(ToolType.Ellipse, "Ellipse", toolEllipse);
             _toolStore[ToolType.Line] = Desc(ToolType.Line, "Line", toolLine);
             _toolStore[ToolType.Arrow] = Desc(ToolType.Arrow, "Arrow", toolArrow);
-            // no entry for ToolType.PolyLine: the legacy pencil graphic still loads and edits, but
-            // nothing creates one any more (the pen and the brush replaced it)
+            // no entry for ToolType.PolyLine: the legacy pencil is gone (the pen and the brush
+            // replaced it); the enum member only survives so saved toolbar orders still parse
             _toolStore[ToolType.Pen] = Desc(ToolType.Pen, "Pen", ToolPen);
             _toolStore[ToolType.Brush] = Desc(ToolType.Brush, "Brush", ToolBrush);
             _toolStore[ToolType.Highlighter] = Desc(ToolType.Highlighter, "Highlighter", new ToolHighlighter());
@@ -1465,7 +1465,7 @@ namespace Prisc.Drawing
         public ToolType? StyleSubjectTool => StyleSubject is { } g ? ToolForGraphicType(g.GetType()) : null;
 
         /// <summary>The tool that draws graphics of exactly <paramref name="type"/>, or null when
-        /// none does (images, legacy polylines).</summary>
+        /// none does (images).</summary>
         private ToolType? ToolForGraphicType(Type type)
         {
             if (_toolStore == null)
@@ -1939,7 +1939,7 @@ namespace Prisc.Drawing
                     SubjectName = attr?.Name ?? "Unknown";
                     SubjectSkill = skills;
                     // only graphics a tool draws: the style menu's actions are about making more
-                    // of them look alike, which an image (or a legacy polyline) never is
+                    // of them look alike, which an image never is
                     HasStyleSubject = (skills & StyleSkills) != Skill.None && ToolForGraphicType(obj.GetType()) != null;
                     HasMeasureSubject = obj is GraphicMeasure;
                 }

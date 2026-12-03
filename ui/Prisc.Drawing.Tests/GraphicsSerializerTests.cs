@@ -226,29 +226,6 @@ namespace Prisc.Drawing.Tests
         }
 
         [AvaloniaFact]
-        public void PolyLine_RoundTrips_Points()
-        {
-            var g = new GraphicPolyLine(Colors.Navy, 3, new Point(0, 0));
-            g.AddPoint(new Point(10, 5));
-            g.AddPoint(new Point(20, 12));
-            g.AddPoint(new Point(35, 30));
-            g.EndDrawing(true);
-
-            var r = RoundTrip(g);
-            AssertRectangleState(g, r);
-
-            // the persisted geometry source is the private point list
-            var pointsField = typeof(GraphicPolyLine).GetField("_points", BindingFlags.Instance | BindingFlags.NonPublic);
-            var expectedPoints = (List<Point>)pointsField.GetValue(g);
-            var actualPoints = (List<Point>)pointsField.GetValue(r);
-            Assert.Equal(expectedPoints, actualPoints);
-
-            // transient drawing state resets
-            var drawingField = typeof(GraphicPolyLine).GetField("_drawing", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.False((bool)drawingField.GetValue(r));
-        }
-
-        [AvaloniaFact]
         public void Image_RoundTrips()
         {
             var g = new GraphicImage(
@@ -329,7 +306,7 @@ namespace Prisc.Drawing.Tests
             Assert.Equal(new[]
             {
                 "GraphicArrow", "GraphicBrush", "GraphicCount", "GraphicEllipse", "GraphicFilledRectangle",
-                "GraphicHighlighter", "GraphicImage", "GraphicLine", "GraphicMeasure", "GraphicPath", "GraphicPolyLine", "GraphicRectangle",
+                "GraphicHighlighter", "GraphicImage", "GraphicLine", "GraphicMeasure", "GraphicPath", "GraphicRectangle",
                 "GraphicStickyNote", "GraphicText",
             }, concrete);
         }

@@ -152,9 +152,8 @@ namespace Prisc.Drawing.Graphics
         /// PORT NOTE (ComputeBounds): a ported graphic moves its old Bounds getter body here and
         /// deletes its Bounds override so the cached base getter takes over. ComputeBounds must
         /// never raise PropertyChanged; sidecar RenderCache fills are permitted (CachedBounds
-        /// itself is such a write — GraphicPolyLine also refits GeometryBounds/GeometryTransform
-        /// here so Bounds is order-independent w.r.t. rendering) — and it must produce exactly
-        /// what the old getter did (rotation, stroke widening, rounding included).
+        /// itself is such a write) — and it must produce exactly what the old getter did
+        /// (rotation, stroke widening, rounding included).
         /// </summary>
         protected virtual Rect ComputeBounds() =>
             throw new NotSupportedException($"{GetType().Name} must override either ComputeBounds() (ported) or Bounds (legacy).");
