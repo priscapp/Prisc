@@ -9,7 +9,7 @@ namespace Prisc
         Ellipse,
         Line,
         Arrow,
-        PolyLine, // legacy pencil: the graphic still loads, the tool is gone; kept so saved toolbar orders parse
+        PolyLine, // legacy pencil: the tool and its graphic are gone; kept so saved toolbar orders parse
         Text,
         Count,
         Pixelate,

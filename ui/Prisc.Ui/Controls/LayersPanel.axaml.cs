@@ -529,11 +529,9 @@ namespace Prisc.UI.Controls
         }
 
         // exact/most-derived types first: GraphicCount derives from GraphicText,
-        // GraphicImage/GraphicPolyLine/GraphicEllipse/GraphicFilledRectangle from
-        // GraphicRectangle, GraphicArrow and GraphicMeasure from GraphicLine — pattern order is
-        // load-bearing. GraphicPath and GraphicBrush derive from GraphicBase directly, and
-        // GraphicHighlighter from GraphicBrush. A legacy pencil stroke is a freehand stroke, so it
-        // reads as a brush.
+        // GraphicImage/GraphicEllipse/GraphicFilledRectangle from GraphicRectangle, GraphicArrow
+        // and GraphicMeasure from GraphicLine — pattern order is load-bearing. GraphicPath and
+        // GraphicBrush derive from GraphicBase directly, and GraphicHighlighter from GraphicBrush.
         private static string GetIconKey(GraphicBase g) => g switch
         {
             GraphicCount => "IconToolNumericCount",
@@ -542,7 +540,6 @@ namespace Prisc.UI.Controls
             GraphicPath => "IconToolPen",
             GraphicHighlighter => "IconToolHighlighter",
             GraphicBrush => "IconToolBrush",
-            GraphicPolyLine => "IconToolBrush",
             GraphicEllipse => "IconToolEllipse",
             GraphicFilledRectangle => "IconToolFilledRectangle",
             GraphicRectangle => "IconToolRectangle",

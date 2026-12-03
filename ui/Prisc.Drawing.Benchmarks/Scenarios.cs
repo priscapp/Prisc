@@ -37,7 +37,7 @@ namespace Prisc.Drawing.Benchmarks
         private static GraphicRectangle FirstRect(DrawingCanvas c)
         {
             for (int i = 0; i < c.GraphicsList.Count; i++)
-                if (c.GraphicsList[i] is GraphicRectangle r && c.GraphicsList[i] is not GraphicPolyLine)
+                if (c.GraphicsList[i] is GraphicRectangle r)
                     return r;
             throw new InvalidOperationException("no rectangle in fixture");
         }
@@ -96,7 +96,7 @@ namespace Prisc.Drawing.Benchmarks
                 var canvas = FixtureBuilder.BuildDoc(200);
                 int selected = 0;
                 for (int i = 0; i < canvas.GraphicsList.Count && selected < 10; i++)
-                    if (canvas.GraphicsList[i] is GraphicRectangle && canvas.GraphicsList[i] is not GraphicPolyLine)
+                    if (canvas.GraphicsList[i] is GraphicRectangle)
                     {
                         canvas.GraphicsList[i].IsSelected = true;
                         selected++;
@@ -601,7 +601,7 @@ namespace Prisc.Drawing.Benchmarks
             var size = bmp.PixelSize;
             using var wb = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
             using var fb = wb.Lock();
-            bmp.CopyPixels(fb, AlphaFormat.Unpremul);
+            bmp.CopyPixels(fb); // transcodes into the framebuffer's (Unpremul) alpha format
             int w = size.Width, h = size.Height;
             var px = new byte[w * h * 4];
             for (int y = 0; y < h; y++)

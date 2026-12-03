@@ -38,8 +38,8 @@ namespace Prisc.Drawing.Rendering
     /// zoom, edits and drags cost a re-record and no more.
     ///
     /// Render is PURE: it never raises PropertyChanged. Lazy cache
-    /// builds inside the pass (geometry, FormattedText) write RenderCache fields only — the
-    /// polyline "no PropertyChanged during render" rule, generalized to the whole pass.
+    /// builds inside the pass (geometry, FormattedText) write RenderCache fields only — no
+    /// PropertyChanged during render, anywhere in the pass.
     /// </summary>
     internal static class SceneRenderer
     {

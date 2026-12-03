@@ -1,6 +1,5 @@
 using System;
 using Avalonia;
-using Prisc.Drawing.Curves;
 using Prisc.Drawing.Graphics;
 using Xunit;
 
@@ -108,9 +107,13 @@ namespace Prisc.Drawing.Tests
             AssertPointClose(new Point(-2, 0), parts[1] - s); // the new anchor's In
             AssertPointClose(new Point(2, 0), parts[3] - s);  // its Out
 
-            // the split point is on the curve (the curve-fitting library's cubic agrees)
-            var onCurve = new CubicBezier(p0, p0, p3, p3).Sample(0.5);
-            AssertPointClose(new Point(onCurve.X, onCurve.Y), s);
+            // the split point is on the curve: B(t) = (1-t)³·P0 + 3(1-t)²t·P1 + 3(1-t)t²·P2 + t³·P3
+            // with P1 = P0 and P2 = P3
+            const double t = 0.5, u = 1 - t;
+            var onCurve = new Point(
+                u * u * u * p0.X + 3 * u * u * t * p0.X + 3 * u * t * t * p3.X + t * t * t * p3.X,
+                u * u * u * p0.Y + 3 * u * u * t * p0.Y + 3 * u * t * t * p3.Y + t * t * t * p3.Y);
+            AssertPointClose(onCurve, s);
         }
 
         [Fact]

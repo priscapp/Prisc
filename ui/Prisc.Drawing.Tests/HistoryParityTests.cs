@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Headless.XUnit;
@@ -26,9 +25,6 @@ namespace Prisc.Drawing.Tests
         {
             Prisc.Config.SettingsRoot.Current ??= new Prisc.Config.SettingsRoot();
         }
-
-        private static readonly FieldInfo PolyPointsField =
-            typeof(GraphicPolyLine).GetField("_points", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private static readonly Color[] Palette =
         {
@@ -261,7 +257,7 @@ namespace Prisc.Drawing.Tests
             double lw = rng.Next(1, 6);
             double angle = allowAngle && rng.Next(3) == 0 ? rng.Next(-45, 46) : 0;
 
-            switch (rng.Next(9))
+            switch (rng.Next(8))
             {
                 case 0: return new GraphicRectangle(color, lw, RandRect(rng), angle);
                 case 1: return new GraphicFilledRectangle(color, RandRect(rng));
@@ -272,15 +268,7 @@ namespace Prisc.Drawing.Tests
                 // a rotated restore-Normalize then re-anchors Left/Top/Right/Bottom materially —
                 // identically in the old and new restore, but unverifiable against snapshots
                 case 5: return new GraphicText(color, lw, RandPoint(rng), 0, "note " + rng.Next(1000));
-                case 6:
-                    var start = RandPoint(rng);
-                    var poly = new GraphicPolyLine(color, lw, start);
-                    int extra = rng.Next(3, 7);
-                    for (int i = 0; i < extra; i++)
-                        poly.AddPoint(RandPoint(rng));
-                    poly.EndDrawing(true);
-                    return poly;
-                case 7: return new GraphicMeasure(color, lw, RandPoint(rng), RandPoint(rng));
+                case 6: return new GraphicMeasure(color, lw, RandPoint(rng), RandPoint(rng));
                 default:
                     // never decoded in these tests (nothing renders and no obscure areas are added
                     // through the decode path), so a missing file is fine — paths are just fields
@@ -353,25 +341,7 @@ namespace Prisc.Drawing.Tests
             }
             else if (kind < 74)
             {
-                if (g is GraphicPolyLine poly)
-                {
-                    // _points has no mutation funnel of its own outside drawing; a real edit always
-                    // rides along with property raises on the same graphic (tools normalize/commit),
-                    // so pair the reflection edit with one — this is exactly what exercises the
-                    // "points/item.N" grammar against the oracle
-                    var pts = (List<Point>)PolyPointsField.GetValue(poly);
-                    if (pts.Count > 3 && rng.Next(3) == 0)
-                        pts.RemoveAt(rng.Next(pts.Count));
-                    else if (rng.Next(2) == 0)
-                        pts.Add(RandPoint(rng));
-                    else
-                        pts[rng.Next(pts.Count)] = RandPoint(rng);
-                    poly.LineWidth = poly.LineWidth + 0.25;
-                }
-                else
-                {
-                    g.Move(1.5, -2.5);
-                }
+                g.Move(1.5, -2.5);
             }
             else if (kind < 80)
             {
@@ -498,48 +468,8 @@ namespace Prisc.Drawing.Tests
         }
 
         // ====================================================================
-        // Targeted grammar pins (the list/array codecs' positional paths)
+        // Targeted grammar pins (the array codecs' positional paths)
         // ====================================================================
-
-        [AvaloniaFact]
-        public void PolyLinePointEdit_EmitsPositionalItemPaths_AndUndoRestoresPoints()
-        {
-            var canvas = new DrawingCanvas();
-            var poly = new GraphicPolyLine(Colors.Red, 2, new Point(0, 0));
-            poly.AddPoint(new Point(10, 5));
-            poly.AddPoint(new Point(20, 0));
-            poly.EndDrawing(true);
-            canvas.GraphicsList.Add(poly);
-            canvas.AddCommandToHistory(false);
-
-            var original = ((List<Point>)PolyPointsField.GetValue(poly)).ToList();
-
-            SortedSet<string> built = null;
-            Action<UndoManager, SortedSet<string>> hook = (_, changes) => built = changes;
-            UndoManager.DiagnosticCommitBuilt += hook;
-            try
-            {
-                var pts = (List<Point>)PolyPointsField.GetValue(poly);
-                pts[1] = new Point(11, 6);
-                poly.LineWidth = 3; // reflection edits have no raise of their own; ride along with one
-                canvas.AddCommandToHistory(false);
-            }
-            finally
-            {
-                UndoManager.DiagnosticCommitBuilt -= hook;
-            }
-
-            Assert.NotNull(built);
-            Assert.Contains($"root/Graphics/{poly.Id}/points/item.1", built);
-            Assert.Contains($"root/Graphics/{poly.Id}/lineWidth", built);
-            Assert.DoesNotContain($"root/Graphics/{poly.Id}/points/item.0", built);
-            Assert.DoesNotContain($"root/Graphics/{poly.Id}/points/item.2", built);
-
-            canvas.Undo();
-            Assert.Same(poly, canvas.GraphicsList[0]);
-            Assert.Equal(original, (List<Point>)PolyPointsField.GetValue(poly));
-            Assert.Equal(2, poly.LineWidth);
-        }
 
         [AvaloniaFact]
         public void ObscuredShapeEdit_EmitsMemberAndItemPaths()
