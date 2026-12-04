@@ -105,7 +105,14 @@ namespace Prisc
 
                         // also copies the pre-rename settings forward (SettingsService.Load())
                         SettingsRoot settings;
-                        try { settings = SettingsService.Load(); }
+                        try
+                        {
+                            // a recovery here repairs the file before App's load sees it, so it
+                            // is reported here or not at all
+                            settings = SettingsService.Load(out var recoveredFrom);
+                            if (recoveredFrom != null)
+                                SentryConfig.CaptureHandled(recoveredFrom, "settings.load-recovered");
+                        }
                         catch { settings = new SettingsRoot(); }
 
                         AutoStartManager.Sync(settings.General.RegisterAutoStart);

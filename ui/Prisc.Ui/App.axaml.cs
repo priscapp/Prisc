@@ -429,12 +429,10 @@ namespace Prisc
         {
             // copy the pre-rename settings forward first, so an upgraded install is not mistaken
             // for a first run (SettingsService.Load() would do it too, but only after this check)
-            LegacyClowd.MigrateSettingsFile(SettingsService.FilePath);
-
             bool firstRun;
             try
             {
-                firstRun = !File.Exists(SettingsService.FilePath);
+                firstRun = !SettingsService.PrepareFile();
             }
             catch
             {
@@ -443,8 +441,15 @@ namespace Prisc
 
             try
             {
-                // pure parse — no side effects; Current is assigned explicitly here.
-                SettingsRoot.Current = SettingsService.Load();
+                // Current is assigned explicitly here. An unreadable file (CLOWD-24: zero-filled by
+                // a power loss after a save) comes back from the backup instead of the reset
+                // dialog below; still reported, since what changed after the backup is lost.
+                SettingsRoot.Current = SettingsService.Load(out var recoveredFrom);
+                if (recoveredFrom != null)
+                {
+                    Debug.WriteLine("Settings were restored from the backup: " + recoveredFrom);
+                    SentryConfig.CaptureHandled(recoveredFrom, "settings.load-recovered");
+                }
             }
             catch (Exception ex)
             {
