@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
+using Prisc.Interop;
 
 namespace Prisc
 {
@@ -19,16 +19,9 @@ namespace Prisc
         private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
-        private const string CoreGraphics = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
-
-        // CGError CGGetActiveDisplayList(uint32_t maxDisplays, CGDirectDisplayID *activeDisplays, uint32_t *displayCount);
-        // a null list with max 0 only counts
-        [DllImport(CoreGraphics)]
-        private static extern int CGGetActiveDisplayList(uint maxDisplays, IntPtr activeDisplays, out uint displayCount);
-
-        /// <summary>Blocks until CoreGraphics reports an active display, for at most a minute.
-        /// Returns at once when there is one, or when the count cannot be read (that must never
-        /// keep the app from starting).</summary>
+        /// <summary>Blocks until the interop screen list (<c>CGGetActiveDisplayList</c> on macOS)
+        /// reports an active display, for at most a minute. Returns at once when there is one, or
+        /// when the list cannot be read (that must never keep the app from starting).</summary>
         public static void WaitForActiveDisplay()
         {
             var waited = Stopwatch.StartNew();
@@ -53,21 +46,21 @@ namespace Prisc
         }
 
         /// <summary>The number of active displays, or null when it cannot be read.</summary>
-        private static uint? ActiveDisplayCount()
+        private static int? ActiveDisplayCount()
         {
             try
             {
-                var error = CGGetActiveDisplayList(0, IntPtr.Zero, out var count);
-                if (error == 0)
-                    return count;
-
-                AppLog.Info("MacDisplayStartup: CGGetActiveDisplayList failed with CGError " + error);
+                return NativeScreens.List().Length;
+            }
+            catch (InteropUnavailableException ex)
+            {
+                // App startup reports a missing interop library on its own; just don't block here
+                AppLog.Info("MacDisplayStartup: the interop library is unavailable: " + ex.Message);
                 return null;
             }
-            catch (Exception ex)
+            catch (InteropException ex)
             {
-                // the framework is part of every macOS; failing to bind it is a defect worth seeing
-                SentryConfig.CaptureHandled(ex, "startup.display-probe");
+                AppLog.Info("MacDisplayStartup: listing the screens failed: " + ex.Message);
                 return null;
             }
         }
