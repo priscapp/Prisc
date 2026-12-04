@@ -1244,7 +1244,9 @@ namespace Prisc.UI
                 // ScrollCapturePage and ScreenCapturePage both use for a helper crash.
                 var reported = detail ?? new InvalidOperationException("Region sharing failed");
                 AttachDiagnostics(reported, message);
-                SentryConfig.CaptureHandled(reported, "capture.share");
+                // a helper killed by logoff/shutdown is the session ending, not a failure
+                if (!SessionEnd.IsUnderway)
+                    SentryConfig.CaptureHandled(reported, "capture.share");
 
                 if (logPath != null)
                 {

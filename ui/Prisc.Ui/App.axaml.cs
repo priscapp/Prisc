@@ -105,6 +105,10 @@ namespace Prisc
                 // cache while Prisc is tray-only (see ScreenCacheSentinel).
                 ScreenCacheSentinel.Initialize();
 
+                // Windows: hear about logoff/shutdown even when it is forced and Avalonia's
+                // ShutdownRequested never fires, so dying helpers are not reported as crashes.
+                SessionEnd.Initialize();
+
                 // before Startup: on macOS, the files a cold launch was opened with can arrive early
                 SubscribeFileActivations();
 
@@ -1012,6 +1016,10 @@ namespace Prisc
             // OS session ending / explicit lifetime shutdown — close editor windows so their
             // Closing persistence runs (§5.7), persist settings, release the single-instance
             // pipe, and let the shutdown proceed.
+
+            // first: from here on every helper exit is the session going away, not a crash, and
+            // this stops the standby capturer (SessionEnd.Began) before anything else can stall
+            SessionEnd.Begin("ShutdownRequested");
 
             // the OS is ending the session, not the user closing Prisc: editors stay marked open.
             KeepOpenEditorsOnExit = true;
