@@ -150,9 +150,6 @@ namespace Prisc
             if (OperatingSystem.IsWindows())
                 SparsePackageManager.ReportProcessIdentity();
 
-            // what a relaunch after a failed render-timer start passes on (see below)
-            var launchArgs = args ?? Array.Empty<string>();
-
             args = ConsumeStartupFlags(args);
 
             // the editor stores fonts by plain family name; these two ship with the app, so
@@ -168,17 +165,7 @@ namespace Prisc
             if (OperatingSystem.IsMacOS())
                 MacDisplayStartup.WaitForActiveDisplay();
 
-            try
-            {
-                BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
-            }
-            catch (Exception ex) when (OperatingSystem.IsMacOS() && MacDisplayStartup.IsRenderTimerFailure(ex))
-            {
-                // the display went away again, or the wait ran out. Avalonia cannot retry in this
-                // process (the timer marks itself registered before trying, and setup runs once),
-                // so a fresh process tries again; nothing single-instance is held yet to block it.
-                MacDisplayStartup.RelaunchOrGiveUp(ex, launchArgs);
-            }
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
 
         /// <summary>Strips the launch-origin flags off the command line and records them. What is
@@ -198,8 +185,7 @@ namespace Prisc
             return args.Where(a => !IsFlag(a, AutoStartedArg)
                                    && !IsFlag(a, LegacySilentUpdateRestartArg)
                                    && !IsFlag(a, UpdatedRestartArg)
-                                   && !IsFlag(a, Prisc.Util.PackagedLaunch.RelaunchedArg)
-                                   && !MacDisplayStartup.IsRetryArg(a))
+                                   && !IsFlag(a, Prisc.Util.PackagedLaunch.RelaunchedArg))
                        .ToArray();
         }
 
