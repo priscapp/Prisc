@@ -105,7 +105,14 @@ namespace Prisc
 
                         // also copies the pre-rename settings forward (SettingsService.Load())
                         SettingsRoot settings;
-                        try { settings = SettingsService.Load(); }
+                        try
+                        {
+                            // a recovery here repairs the file before App's load sees it, so it
+                            // is reported here or not at all
+                            settings = SettingsService.Load(out var recoveredFrom);
+                            if (recoveredFrom != null)
+                                SentryConfig.CaptureHandled(recoveredFrom, "settings.load-recovered");
+                        }
                         catch { settings = new SettingsRoot(); }
 
                         AutoStartManager.Sync(settings.General.RegisterAutoStart);
@@ -117,8 +124,8 @@ namespace Prisc
                         ShellExtFlags.Sync(settings);
                         SparsePackageManager.Sync(true);
 
-                        // last: it spawns PowerShell, and the hook is killed after 15s, which must
-                        // never cost the registrations above. Startup retries whatever it misses.
+                        // last: it can wait on the deployment service, and the hook is killed after
+                        // 15s, which must never cost the registrations above. Startup retries whatever it misses.
                         LegacyClowdShellCleanup.RunPackageCleanup();
                     })
                     // the settings file outlives an uninstall, so all registrations have to be torn
@@ -150,6 +157,9 @@ namespace Prisc
             if (OperatingSystem.IsWindows())
                 SparsePackageManager.ReportProcessIdentity();
 
+            // what a relaunch after a failed render-timer start passes on (see below)
+            var launchArgs = args ?? Array.Empty<string>();
+
             args = ConsumeStartupFlags(args);
 
             // the editor stores fonts by plain family name; these two ship with the app, so
@@ -160,7 +170,22 @@ namespace Prisc
             // single-instance enforcement (MutexArgsForwarder) and argument forwarding happens
             // in App.OnFrameworkInitializationCompleted (NiceDialog needs the Avalonia platform
             // initialized for the unresponsive-instance error paths).
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            // macOS: Avalonia's render timer is a CVDisplayLink over the active displays, which
+            // cannot be created while there are none (CLOWD-K) — so wait for one first.
+            if (OperatingSystem.IsMacOS())
+                MacDisplayStartup.WaitForActiveDisplay();
+
+            try
+            {
+                BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            }
+            catch (Exception ex) when (OperatingSystem.IsMacOS() && MacDisplayStartup.IsRenderTimerFailure(ex))
+            {
+                // the display went away again, or the wait ran out. Avalonia cannot retry in this
+                // process (the timer marks itself registered before trying, and setup runs once),
+                // so a fresh process tries again; nothing single-instance is held yet to block it.
+                MacDisplayStartup.RelaunchOrGiveUp(ex, launchArgs);
+            }
         }
 
         /// <summary>Strips the launch-origin flags off the command line and records them. What is
@@ -180,7 +205,8 @@ namespace Prisc
             return args.Where(a => !IsFlag(a, AutoStartedArg)
                                    && !IsFlag(a, LegacySilentUpdateRestartArg)
                                    && !IsFlag(a, UpdatedRestartArg)
-                                   && !IsFlag(a, Prisc.Util.PackagedLaunch.RelaunchedArg))
+                                   && !IsFlag(a, Prisc.Util.PackagedLaunch.RelaunchedArg)
+                                   && !MacDisplayStartup.IsRetryArg(a))
                        .ToArray();
         }
 

@@ -105,6 +105,10 @@ namespace Prisc
                 // cache while Prisc is tray-only (see ScreenCacheSentinel).
                 ScreenCacheSentinel.Initialize();
 
+                // Windows: hear about logoff/shutdown even when it is forced and Avalonia's
+                // ShutdownRequested never fires, so dying helpers are not reported as crashes.
+                SessionEnd.Initialize();
+
                 // before Startup: on macOS, the files a cold launch was opened with can arrive early
                 SubscribeFileActivations();
 
@@ -118,14 +122,17 @@ namespace Prisc
         /// Keeps the shell extension (the Win11 sparse package) registered: it is part of an
         /// installed Prisc, not a setting. It carries the "Upload with Prisc" and "Edit with Prisc"
         /// verbs and the Open With associations, and its version tracks the app's, so this
-        /// re-registers it whenever the registered one is missing or older. Shells out to
-        /// PowerShell (seconds, not milliseconds), so it always runs off the UI thread; a no-op in
-        /// a dev or portable build (<see cref="SparsePackageManager.IsSupported"/>).
+        /// re-registers it whenever the registered one is missing or older. A registration waits on
+        /// the deployment service (seconds, not milliseconds), so it always runs off the UI thread;
+        /// a no-op in a dev or portable build (<see cref="SparsePackageManager.IsSupported"/>).
+        /// <paramref name="userInitiated"/>: the user changed one of the extension's settings, so
+        /// a registration this app version already failed is tried again (startup gives up on it,
+        /// see <see cref="SparsePackageManager.Sync"/>), and its error reaches the settings page.
         /// </summary>
-        private static void SyncShellExtension()
+        private static void SyncShellExtension(bool userInitiated = false)
         {
             SyncShellExtFlags();
-            _ = Task.Run(() => SparsePackageManager.Sync(true));
+            _ = Task.Run(() => SparsePackageManager.Sync(true, userInitiated));
         }
 
         /// <summary>Which verbs the shell extension shows (<see cref="ShellExtFlags"/>): "Upload
@@ -243,7 +250,8 @@ namespace Prisc
                 CaptureExclusion.Install();
 
                 // the pre-rename app's login item, verbs and shell extension are replaced by ours
-                // below; the package removal spawns PowerShell, so it runs in the background.
+                // below; the package removal waits on the deployment service, so it runs in the
+                // background.
                 LegacyClowdShellCleanup.RunRegistryCleanup();
                 LegacyClowdShellCleanup.RunMacCleanup();
                 _ = Task.Run(LegacyClowdShellCleanup.RunPackageCleanup);
@@ -269,7 +277,7 @@ namespace Prisc
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterAutoStart))
                         AutoStartManager.TrySetEnabled(SettingsRoot.Current.General.RegisterAutoStart);
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterExplorerContextMenu))
-                        SyncShellExtFlags();
+                        SyncShellExtension(userInitiated: true);
                 };
 
                 // ...and turning uploads off has to take the upload verb out of Explorer with the
@@ -286,7 +294,7 @@ namespace Prisc
                 SettingsRoot.Current.Editor.PropertyChanged += (s, e) =>
                 {
                     if (e.PropertyName == nameof(SettingsEditor.RegisterExplorerEditVerb))
-                        SyncShellExtFlags();
+                        SyncShellExtension(userInitiated: true);
                 };
 
                 SetupTrayIcon();
@@ -429,12 +437,10 @@ namespace Prisc
         {
             // copy the pre-rename settings forward first, so an upgraded install is not mistaken
             // for a first run (SettingsService.Load() would do it too, but only after this check)
-            LegacyClowd.MigrateSettingsFile(SettingsService.FilePath);
-
             bool firstRun;
             try
             {
-                firstRun = !File.Exists(SettingsService.FilePath);
+                firstRun = !SettingsService.PrepareFile();
             }
             catch
             {
@@ -443,8 +449,15 @@ namespace Prisc
 
             try
             {
-                // pure parse — no side effects; Current is assigned explicitly here.
-                SettingsRoot.Current = SettingsService.Load();
+                // Current is assigned explicitly here. An unreadable file (CLOWD-24: zero-filled by
+                // a power loss after a save) comes back from the backup instead of the reset
+                // dialog below; still reported, since what changed after the backup is lost.
+                SettingsRoot.Current = SettingsService.Load(out var recoveredFrom);
+                if (recoveredFrom != null)
+                {
+                    Debug.WriteLine("Settings were restored from the backup: " + recoveredFrom);
+                    SentryConfig.CaptureHandled(recoveredFrom, "settings.load-recovered");
+                }
             }
             catch (Exception ex)
             {
@@ -1012,6 +1025,10 @@ namespace Prisc
             // OS session ending / explicit lifetime shutdown — close editor windows so their
             // Closing persistence runs (§5.7), persist settings, release the single-instance
             // pipe, and let the shutdown proceed.
+
+            // first: from here on every helper exit is the session going away, not a crash, and
+            // this stops the standby capturer (SessionEnd.Began) before anything else can stall
+            SessionEnd.Begin("ShutdownRequested");
 
             // the OS is ending the session, not the user closing Prisc: editors stay marked open.
             KeepOpenEditorsOnExit = true;

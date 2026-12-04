@@ -312,7 +312,9 @@ namespace Prisc.UI
                 // ScreenCapturePage uses for a capturer crash).
                 var reported = detail ?? new InvalidOperationException("Scrolling capture failed");
                 AttachDiagnostics(reported, message, outcome);
-                SentryConfig.CaptureHandled(reported, "capture.scroll");
+                // a driver killed by logoff/shutdown is the session ending, not a failure
+                if (!SessionEnd.IsUnderway)
+                    SentryConfig.CaptureHandled(reported, "capture.scroll");
 
                 await NiceDialog.ShowNoticeAsync(null, NiceDialogIcon.Error, message, "Scrolling capture failed");
 

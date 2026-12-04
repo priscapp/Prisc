@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using Prisc.Interop;
 using Velopack.Locators;
 
 namespace Prisc.UI
@@ -26,9 +27,10 @@ namespace Prisc.UI
     /// and in dev builds this manager is simply unsupported, every operation is a quiet no-op, and
     /// there is no Explorer entry at all.
     ///
-    /// Registration goes through <c>powershell.exe</c> (Add-AppxPackage/Get-AppxPackage): the
-    /// plain net11.0 TFM has no WinRT projection for the PackageManager API, and shelling out
-    /// keeps it that way. The DLL ships named for the extension crate's own version
+    /// Registration goes through Windows' PackageManager in prisc_interop
+    /// (<see cref="PackageDeployment"/>): the plain net11.0 TFM has no WinRT projection for it, and
+    /// the <c>powershell.exe</c> this used to spawn is missing or blocked on some machines. The DLL
+    /// ships named for the extension crate's own version
     /// (<c>PriscShellExt_1.2.0.dll</c>, independent of the app version) and is copied out of
     /// <c>current\</c> to the install root under that same name: Explorer's file lock can never
     /// block Velopack's directory swap, an unchanged extension needs no copy at all across app
@@ -54,8 +56,13 @@ namespace Prisc.UI
         public const string RootStubFileName = "Prisc.exe";
 
         // Velopack fast-callback hooks are killed after 15s, but the interactive paths (settings
-        // checkbox, startup sync) can afford to wait out a slow deployment service.
-        private const int PowerShellTimeoutMs = 90_000;
+        // checkbox, startup sync) can afford to wait out a slow deployment service. A deployment
+        // still running at this point is cancelled, and fails as a timeout.
+        internal static readonly TimeSpan DeploymentTimeout = TimeSpan.FromSeconds(90);
+
+        // in the install root (PathConstants.AppDataRoot), so an uninstall takes it along and every
+        // process of the install (the Velopack hooks included) shares it
+        private const string FailureRecordFileName = ".shellext-deployment.txt";
 
         // Deployment refuses concurrent operations on one package, and the settings checkbox can
         // be toggled faster than a registration takes: serialize the work behind this lock and
@@ -105,12 +112,12 @@ namespace Prisc.UI
         }
 
         /// <summary>The registration state as of the last read or apply. UI code renders this —
-        /// <see cref="IsEnabled"/> shells out to PowerShell and must stay off the UI thread.</summary>
+        /// <see cref="IsEnabled"/> asks the deployment service and must stay off the UI thread.</summary>
         public static bool LastKnownIsEnabled { get; private set; }
 
         /// <summary>Sparse packages need Win11, a real Velopack install to point ExternalLocation
         /// at, and the MSIX shipped next to the executable — dev builds fail all three, so nothing
-        /// here ever spawns PowerShell in a debug session.</summary>
+        /// here ever touches the machine's package registrations in a debug session.</summary>
         public static bool IsSupported
         {
             get
@@ -127,12 +134,13 @@ namespace Prisc.UI
         }
 
         /// <summary>Whether the sparse package is currently registered. Returns false (rather than
-        /// throwing) if the state can't be read. Spawns PowerShell — never call on the UI thread;
-        /// UI code should render <see cref="LastKnownIsEnabled"/> instead.</summary>
+        /// throwing) if the state can't be read. Asks the deployment service — never call on the UI
+        /// thread; UI code should render <see cref="LastKnownIsEnabled"/> instead.</summary>
         public static bool IsEnabled() => GetRegisteredVersion() != null;
 
         /// <summary>The version of the registered package (e.g. "4.1.5.0"), or null when it is not
-        /// registered or the state can't be read. Spawns PowerShell — never call on the UI thread.</summary>
+        /// registered or the state can't be read. Asks the deployment service — never call on the
+        /// UI thread.</summary>
         public static string GetRegisteredVersion()
         {
             try
@@ -145,7 +153,7 @@ namespace Prisc.UI
             catch (Exception ex)
             {
                 Debug.WriteLine("SparsePackageManager: failed to read sparse package state: " + ex);
-                SentryConfig.CaptureHandled(ex, "shellreg.read-sparse-package");
+                Report(ex, "shellreg.read-sparse-package");
             }
 
             return null;
@@ -153,7 +161,10 @@ namespace Prisc.UI
 
         /// <summary>Registers or unregisters the sparse package. Returns false and sets
         /// <see cref="LastError"/> on failure; the modern context menu is a convenience, so no
-        /// call site treats a failure as fatal. Spawns PowerShell — never call on the UI thread.</summary>
+        /// call site treats a failure as fatal. An explicit request (the install and uninstall
+        /// hooks, a settings toggle through <see cref="Sync"/>): it always tries, even when this
+        /// version already failed to register. Asks the deployment service — never call on the UI
+        /// thread.</summary>
         public static bool TrySetEnabled(bool enabled)
         {
             try
@@ -178,15 +189,29 @@ namespace Prisc.UI
 
                 // a deferred registration leaves the state as it was; the next Sync retries it
                 if (completed)
+                {
                     UpdateLastKnown(applied);
+                    if (applied)
+                        UpdateFailureRecord(r => r.ClearFailedRegistration());
+                }
                 LastError = null;
                 return true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine("SparsePackageManager: failed to apply sparse package: " + ex);
-                SentryConfig.CaptureHandled(ex, "shellreg.apply-sparse-package");
                 LastError = ex.Message;
+
+                // the deployment service refused (policy, a broken AppX service, a hang): retrying
+                // on every start changes nothing, so automatic syncs stop for this app version
+                if (enabled && PackageDeployment.IsDeploymentFailure(ex))
+                {
+                    AppLog.Info("SparsePackageManager: registration failed; startup stops retrying it until the next "
+                                + "app version or a settings change: " + ex.Message);
+                    UpdateFailureRecord(r => r.SetFailedRegistration(ex.Message));
+                }
+
+                Report(ex, "shellreg.apply-sparse-package");
                 return false;
             }
             finally
@@ -197,9 +222,17 @@ namespace Prisc.UI
 
         /// <summary>Reconciles the deployment state with the saved setting — at startup and after
         /// every update, since the package version tracks the app version and a stale registration
-        /// keeps launching whatever the manifest was generated against. Never throws. Spawns
-        /// PowerShell — call from a background thread (or a Velopack hook).</summary>
-        public static void Sync(bool enabled)
+        /// keeps launching whatever the manifest was generated against. Never throws. Asks the
+        /// deployment service — call from a background thread (or a Velopack hook).
+        ///
+        /// Once the deployment service has refused this app version's registration, an automatic
+        /// sync (startup, the update hook) no longer tries: the failure is an environment problem
+        /// that a retry on every start only re-reports, and a hung service would cost each start
+        /// <see cref="DeploymentTimeout"/>. It leaves the recorded error in <see cref="LastError"/>
+        /// for the settings page instead. A new app version tries once more, and
+        /// <paramref name="userInitiated"/> (the user changed one of the extension's settings)
+        /// always tries.</summary>
+        public static void Sync(bool enabled, bool userInitiated = false)
         {
             if (!IsSupported)
                 return;
@@ -209,12 +242,33 @@ namespace Prisc.UI
             // so the TrySetEnabled calls below re-enter it on this thread).
             lock (_packageLock)
             {
+                // a read is cheap (milliseconds) and is what notices a registration that came
+                // about some other way, so even a sync that will not retry makes it
                 var registered = GetRegisteredVersion();
 
                 if (enabled)
                 {
-                    if (registered == null || registered != ExpectedPackageVersion())
+                    if (registered != null && registered == ExpectedPackageVersion())
+                    {
+                        // registered after all (a later attempt, the install hook, by hand): a
+                        // recorded failure is stale
+                        UpdateFailureRecord(r => r.ClearFailedRegistration());
+                        if (LastError != null)
+                        {
+                            LastError = null;
+                            StateChanged?.Invoke(null, EventArgs.Empty);
+                        }
+                    }
+                    else if (!userInitiated && LoadFailureRecord().FailedRegistration is { } failed)
+                    {
+                        Debug.WriteLine("SparsePackageManager: this version's registration already failed; not retrying: " + failed);
+                        LastError = failed;
+                        StateChanged?.Invoke(null, EventArgs.Empty);
+                    }
+                    else
+                    {
                         TrySetEnabled(true);
+                    }
                 }
                 else if (registered != null)
                 {
@@ -232,7 +286,7 @@ namespace Prisc.UI
 
             if (!enabled)
             {
-                RunPowerShell("Get-AppxPackage -Name '" + PackageName + "' | Remove-AppxPackage");
+                PackageDeployment.Remove(PackageName, DeploymentTimeout);
 
                 // best-effort: Explorer/dllhost may still have the extension loaded; a leftover
                 // DLL is inert once the package is gone and is swept again on the next apply.
@@ -265,21 +319,21 @@ namespace Prisc.UI
             // the logos Explorer draws for the package, before the registration that may read them
             CopyPackageAssetsWindows(root);
 
-            // Add-AppxPackage updates in place when the version went up, but re-adding the same
+            // adding a package updates it in place when the version went up, but re-adding the same
             // version is an error — and the DLL refresh above is all a same-version apply needs.
             var registered = GetRegisteredVersionWindows();
             if (registered != ExpectedPackageVersion())
             {
                 // opting out of experimental builds can move the app *down* a version, which a
-                // plain Add-AppxPackage refuses; sideloaded packages take this in either direction.
-                var force = registered == null ? "" : " -ForceUpdateFromAnyVersion";
+                // plain add refuses; sideloaded packages take this in either direction.
+                var forceUpdateFromAnyVersion = registered != null;
 
                 // Explorer's dllhost surrogate keeps the extension loaded long after a
                 // right-click, and an update of an in-use package either fails (0x80073D02) or
-                // waits on it indefinitely; shutting the surrogate down is harmless — the menu
-                // handler just reloads on the next right-click.
-                RunPowerShell("Add-AppxPackage -Path '" + EscapePowerShellLiteral(Path.Combine(AppContext.BaseDirectory, MsixFileName))
-                              + "' -ExternalLocation '" + EscapePowerShellLiteral(root) + "' -ForceApplicationShutdown" + force);
+                // waits on it indefinitely; shutting the surrogate down (ForceAppShutdown) is
+                // harmless — the menu handler just reloads on the next right-click.
+                PackageDeployment.Add(Path.Combine(AppContext.BaseDirectory, MsixFileName), root, forceAppShutdown: true,
+                    forceUpdateFromAnyVersion, DeploymentTimeout);
             }
 
             // only sweep once the fresh registration is in force, so a failed apply never
@@ -406,8 +460,7 @@ namespace Prisc.UI
         [SupportedOSPlatform("windows")]
         private static string GetRegisteredVersionWindows()
         {
-            var output = RunPowerShell("(Get-AppxPackage -Name '" + PackageName + "').Version");
-            var version = String.IsNullOrWhiteSpace(output) ? null : output.Trim();
+            var version = PackageDeployment.RegisteredVersion(PackageName);
             UpdateLastKnown(version != null);
             return version;
         }
@@ -463,58 +516,75 @@ namespace Prisc.UI
             StateChanged?.Invoke(null, EventArgs.Empty);
         }
 
-        /// <summary>Escapes a value for embedding in a single-quoted PowerShell string literal
-        /// (user profile paths can contain apostrophes).</summary>
-        internal static string EscapePowerShellLiteral(string value) => value.Replace("'", "''");
-
-        /// <summary>Runs a script via <c>powershell.exe</c> and returns its stdout. Throws on a
-        /// non-zero exit or timeout, with the process output in the message. Errors are promoted
-        /// to terminating so a failed cmdlet cannot exit 0. Also used by
-        /// <see cref="Legacy.LegacyClowdShellCleanup.RunPackageCleanup"/>.</summary>
-        [SupportedOSPlatform("windows")]
-        internal static string RunPowerShell(string script)
+        /// <summary>Reports a failure to Sentry, except a deployment failure (<see
+        /// cref="PackageDeployment.IsDeploymentFailure"/>: policy, a broken AppX service, a hang)
+        /// already reported for this app version, which every later start would only repeat. Any
+        /// other failure (the interop library missing, a bug of ours) is reported every time.</summary>
+        private static void Report(Exception ex, string operation)
         {
-            var psi = new ProcessStartInfo("powershell.exe")
+            if (PackageDeployment.IsDeploymentFailure(ex))
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-NonInteractive");
-            psi.ArgumentList.Add("-ExecutionPolicy");
-            psi.ArgumentList.Add("Bypass");
-            psi.ArgumentList.Add("-Command");
-            psi.ArgumentList.Add("$ErrorActionPreference = 'Stop'; " + script);
-
-            using var process = Process.Start(psi)
-                                ?? throw new InvalidOperationException("Failed to start powershell.exe.");
-
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-
-            if (!process.WaitForExit(PowerShellTimeoutMs))
-            {
-                try { process.Kill(entireProcessTree: true); }
-                catch { }
-
-                throw new TimeoutException("PowerShell did not finish within " + (PowerShellTimeoutMs / 1000) + "s: " + script);
+                var key = DeploymentFailureRecord.ReportKey(operation, ((InteropException)ex).NativeCode);
+                var first = false;
+                UpdateFailureRecord(r => first = r.MarkReported(key));
+                if (!first)
+                {
+                    Debug.WriteLine("SparsePackageManager: " + key + " was already reported for this version");
+                    return;
+                }
             }
 
-            // the timed overload returns as soon as the process exits; this blocks until the
-            // redirected streams have drained so stdout/stderr below are complete.
-            process.WaitForExit();
+            SentryConfig.CaptureHandled(ex, operation);
+        }
 
-            if (process.ExitCode != 0)
+        private static string FailureRecordPath => Path.Combine(PathConstants.AppDataRoot, FailureRecordFileName);
+
+        private static string CurrentAppVersion => VelopackLocator.Current?.CurrentlyInstalledVersion?.ToString() ?? "";
+
+        /// <summary>This app version's record; empty when there is none, it belongs to another
+        /// version, or it cannot be read.</summary>
+        private static DeploymentFailureRecord LoadFailureRecord()
+        {
+            string text = null;
+            try
             {
-                var detail = (stderr.Result + "\n" + stdout.Result).Trim();
-                throw new InvalidOperationException("PowerShell exited with code " + process.ExitCode
-                                                    + (detail.Length > 0 ? ": " + detail : "."));
+                if (File.Exists(FailureRecordPath))
+                    text = File.ReadAllText(FailureRecordPath);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("SparsePackageManager: could not read " + FailureRecordPath + ": " + ex.Message);
             }
 
-            return stdout.Result;
+            return DeploymentFailureRecord.Parse(text, CurrentAppVersion);
+        }
+
+        /// <summary>Applies <paramref name="change"/> to this version's record and writes it back
+        /// when it changed. Best-effort: a record that cannot be written only costs a repeated
+        /// report or retry.</summary>
+        private static void UpdateFailureRecord(Action<DeploymentFailureRecord> change)
+        {
+            lock (_packageLock)
+            {
+                var record = LoadFailureRecord();
+                var before = record.Serialize();
+                change(record);
+                var after = record.Serialize();
+                if (after == before)
+                    return;
+
+                try
+                {
+                    if (record.IsEmpty)
+                        File.Delete(FailureRecordPath);
+                    else
+                        File.WriteAllText(FailureRecordPath, after);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("SparsePackageManager: could not write " + FailureRecordPath + ": " + ex.Message);
+                }
+            }
         }
     }
 }

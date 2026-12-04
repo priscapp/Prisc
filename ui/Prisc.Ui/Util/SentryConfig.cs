@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Security.Authentication;
 using System.Text;
 using System.Threading.Tasks;
+using Prisc.Ipc;
 using Sentry;
 
 namespace Prisc
@@ -108,12 +109,31 @@ namespace Prisc
         /// Becomes the <c>operation</c> tag, so one noisy subsystem can be filtered or muted in
         /// Sentry without silencing the rest of the app.
         /// </param>
+        /// <param name="tags">
+        /// Extra tags for this event only. Use these, not <see cref="Exception.Data"/>, for any
+        /// detail triage needs to search or count by (an exit code, a failure kind): <c>Data</c>
+        /// only shows up buried in the event body, and cannot be searched or broken down. Keep the
+        /// values to small closed sets; null values are skipped.
+        /// </param>
         /// <remarks>
         /// Cancellation is dropped rather than reported: <see cref="OperationCanceledException"/>
         /// is control flow here (shutdown, user-canceled dialogs), not a fault, and reporting it
         /// would bury the real failures.
         /// </remarks>
+        public static void CaptureHandled(Exception ex, string operation, params (string Key, string Value)[] tags)
+        {
+            CaptureHandledCore(ex, operation, tags);
+        }
+
+        /// <inheritdoc cref="CaptureHandled(Exception, string, (string Key, string Value)[])"/>
+        /// <remarks>The tagless overload stays so it can still be passed as an
+        /// <c>Action&lt;Exception, string&gt;</c>.</remarks>
         public static void CaptureHandled(Exception ex, string operation)
+        {
+            CaptureHandledCore(ex, operation, null);
+        }
+
+        private static void CaptureHandledCore(Exception ex, string operation, (string Key, string Value)[] tags)
         {
 #if !DEBUG
             if (ex is null || ex is OperationCanceledException)
@@ -125,6 +145,11 @@ namespace Prisc
             SentrySdk.CaptureException(ex, scope =>
             {
                 scope.SetTag("operation", operation);
+                foreach (var (key, value) in tags ?? Array.Empty<(string, string)>())
+                {
+                    if (!String.IsNullOrEmpty(key) && value != null)
+                        scope.SetTag(key, value);
+                }
                 // the app kept running, so this is not fatal — but it is still a real defect
                 scope.Level = SentryLevel.Error;
 
@@ -138,6 +163,18 @@ namespace Prisc
             });
 #endif
         }
+
+        /// <summary>
+        /// The <paramref name="tags"/> for <see cref="CaptureHandled"/> describing how a helper
+        /// process ended: <c>exit_code</c> (hex, see <see cref="HelperExitCodes.Format"/>),
+        /// <c>helper_failure</c> and, when it reported one, <c>helper_error</c>.
+        /// </summary>
+        public static (string Key, string Value)[] HelperOutcomeTags<TEvent>(Prisc.Ipc.HelperOutcome<TEvent> outcome) =>
+        [
+            ("exit_code", HelperExitCodes.Format(outcome?.ExitCode)),
+            ("helper_failure", outcome?.Failure.ToString()),
+            ("helper_error", outcome?.Error?.Code),
+        ];
 
         /// <summary>Removes and returns the <see cref="ProcessLogKey"/> entry from
         /// <paramref name="ex"/> or the nearest inner exception carrying one. Removed rather than

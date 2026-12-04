@@ -143,9 +143,10 @@ public static class LegacyClowdShellCleanup
     /// Windows, installed builds only: unregisters the legacy sparse MSIX package and deletes the
     /// legacy extension DLLs from the install root (a DLL still loaded by Explorer or dllhost
     /// survives until a later run). Gated on such a DLL being present, since the package never
-    /// exists without one, so a cleaned-up machine never spawns PowerShell for this. Slow (spawns
-    /// PowerShell): call it last in the Velopack hooks and on a background thread at startup.
-    /// A no-op on other platforms.
+    /// exists without one, so a cleaned-up machine never asks the deployment service. Can be slow
+    /// (a removal waits for the deployment service, up to
+    /// <see cref="SparsePackageManager.DeploymentTimeout"/>): call it last in the Velopack hooks and
+    /// on a background thread at startup. A no-op on other platforms.
     /// </summary>
     public static void RunPackageCleanup()
     {
@@ -183,10 +184,8 @@ public static class LegacyClowdShellCleanup
     {
         // a no-op when the package is absent. If it throws, the DLLs stay, so the next run
         // (gated on them) retries both steps.
-        SparsePackageManager.RunPowerShell("Get-AppxPackage -Name '"
-                                           + SparsePackageManager.EscapePowerShellLiteral(LegacyClowd.ShellExtensionPackageName)
-                                           + "' | Remove-AppxPackage");
-        Log("removed the legacy sparse package");
+        if (Prisc.Interop.PackageDeployment.Remove(LegacyClowd.ShellExtensionPackageName, SparsePackageManager.DeploymentTimeout) > 0)
+            Log("removed the legacy sparse package");
 
         foreach (var dll in Directory.EnumerateFiles(root, LegacyClowd.ShellExtensionDllPattern).ToList())
         {

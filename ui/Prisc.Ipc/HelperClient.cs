@@ -116,6 +116,10 @@ namespace Prisc.Ipc
         private Task _stdoutPump;
         private Task _stderrPump;
         private PendingReply _pending;
+        // admits one SendAndWaitAsync at a time into the single _pending slot. FIFO for async
+        // waiters, so queued commands go out in the order they were asked for. Never disposed: it
+        // never allocates a wait handle (only WaitAsync is used).
+        private readonly SemaphoreSlim _replyGate = new(1, 1);
         private TEvent _terminal;
         private bool _drainAbandoned;
         private bool _ended;
@@ -188,7 +192,7 @@ namespace Prisc.Ipc
                 // exited (or ended) before hello: a specific exit-code failure if there is one
                 var outcome = await client.Completion.ConfigureAwait(false);
                 var kind = outcome.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed
-                    or HelperFailure.InferenceUnavailable
+                    or HelperFailure.InferenceUnavailable or HelperFailure.SessionEnded
                     ? outcome.Failure
                     : HelperFailure.StartFailed;
                 failure = client.Log.Attach(new HelperStartException(kind,
@@ -252,47 +256,63 @@ namespace Prisc.Ipc
         /// <see cref="InvalidOperationException"/> when the run ends first (a
         /// <see cref="HelperEndedException"/> carrying the terminal event when one ended it), and with
         /// <see cref="TimeoutException"/> after <paramref name="timeout"/>. The reply is still written
-        /// to <see cref="Events"/>. At most one may be outstanding; use it only for commands the
-        /// catalog guarantees a reply to.
+        /// to <see cref="Events"/>. Use it only for commands the catalog guarantees a reply to.
+        /// <para>
+        /// Waits are serialized: a call made while another is outstanding queues (in call order)
+        /// and sends its command only once the earlier one has its answer, so a refusal can still
+        /// be pinned on the command it answers. <paramref name="timeout"/> runs from the send, not
+        /// from the call; the queueing itself is bounded by the earlier waits' own timeouts.
+        /// </para>
         /// </summary>
         public async Task<TEvent> SendAndWaitAsync(TCommand command, Func<TEvent, bool> isReply, TimeSpan timeout)
         {
             ArgumentNullException.ThrowIfNull(isReply);
-            var pending = new PendingReply(isReply);
-            lock (_eventLock)
-            {
-                if (_pending != null)
-                    throw new InvalidOperationException("A command is already waiting for its reply.");
-                if (_terminal != null)
-                    throw new HelperEndedException(_terminal);
-                if (_ended)
-                    throw new InvalidOperationException("The helper has already ended.");
-                // registered before the write, so a reply faster than this thread cannot be missed
-                _pending = pending;
-            }
 
+            // callers do not coordinate with each other — the recording page's configure (sent on
+            // a settings change) and its start (a hotkey) can overlap, which used to fail the start
+            // outright (CLOWD-2T). There is one reply slot, so the second simply waits its turn.
+            await _replyGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (!SendLine(_spec.Encode(command)))
-                    throw new InvalidOperationException("The helper is no longer accepting commands.");
+                var pending = new PendingReply(isReply);
+                lock (_eventLock)
+                {
+                    if (_terminal != null)
+                        throw new HelperEndedException(_terminal);
+                    if (_ended)
+                        throw new InvalidOperationException("The helper has already ended.");
+                    // registered before the write, so a reply faster than this thread cannot be missed
+                    Debug.Assert(_pending == null, "the reply gate admits one wait at a time");
+                    _pending = pending;
+                }
 
                 try
                 {
-                    return await pending.Task.WaitAsync(timeout).ConfigureAwait(false);
+                    if (!SendLine(_spec.Encode(command)))
+                        throw new InvalidOperationException("The helper is no longer accepting commands.");
+
+                    try
+                    {
+                        return await pending.Task.WaitAsync(timeout).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        throw new TimeoutException(
+                            $"The helper did not answer within {timeout.TotalSeconds:0} s.");
+                    }
                 }
-                catch (TimeoutException)
+                finally
                 {
-                    throw new TimeoutException(
-                        $"The helper did not answer within {timeout.TotalSeconds:0} s.");
+                    lock (_eventLock)
+                    {
+                        if (_pending == pending)
+                            _pending = null;
+                    }
                 }
             }
             finally
             {
-                lock (_eventLock)
-                {
-                    if (_pending == pending)
-                        _pending = null;
-                }
+                _replyGate.Release();
             }
         }
 
@@ -623,6 +643,7 @@ namespace Prisc.Ipc
                 HelperExit.NoScreenPermission => HelperFailure.NoScreenPermission,
                 HelperExit.CaptureFailed => HelperFailure.CaptureFailed,
                 HelperExit.InferenceUnavailable => HelperFailure.InferenceUnavailable,
+                HelperExitCodes.DllInitFailedLogoff => HelperFailure.SessionEnded,
                 _ => HelperFailure.Crashed,
             };
         }
