@@ -123,10 +123,11 @@ jobs:
         if: env.SENTRY_AUTH_TOKEN != ''
         shell: bash
         run: |
+          # @sentry/cli 4 is a rewrite whose executable is `sentry` (3.x installed `sentry-cli`)
           npm install -g --ignore-scripts @sentry/cli
-          sentry-cli --version
+          sentry --version
           tools/staging/stage-app.sh debug-files ${{ matrix.rid }} "$OUT" | while IFS=$'\t' read -r dif bin; do
-            sentry-cli debug-files upload "$dif" "$bin"
+            sentry debug-files upload "$dif" "$bin"
           done
 
       # stage/ unpacks into the package directory beside Prisc.Ui: the overlay, the scrolling
