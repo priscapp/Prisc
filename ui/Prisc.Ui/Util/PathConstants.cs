@@ -10,12 +10,54 @@ namespace Prisc
     public static class Constants
     {
         public const string PriscAppName = "Prisc";
-        /// <summary>Kept short deliberately. On unix .NET backs named pipes with a domain socket at
-        /// <c>$TMPDIR/CoreFxPipe_&lt;name&gt;</c>, and macOS caps that path at 104 chars against a
-        /// ~49 char per-user TMPDIR — a GUID-length name here means the pipe can never be created.</summary>
-        public const string PriscNamedPipe = "Prisc.02c1544e";
-        public const string PriscMutex = "PriscMutex:02c1544e-7d60-435a-bce8-f61496bdbabe";
+
+        /// <summary>The single-instance pipe (MutexArgsForwarder), scoped like
+        /// <see cref="PriscMutex"/> by <see cref="InstanceScope"/>. Kept short deliberately. On unix
+        /// .NET backs named pipes with a domain socket at <c>$TMPDIR/CoreFxPipe_&lt;name&gt;</c>, and
+        /// macOS caps that path at 104 chars against a ~49 char per-user TMPDIR — a GUID-length name
+        /// here means the pipe can never be created.</summary>
+        public static readonly string PriscNamedPipe = "Prisc.02c1544e." + InstanceScope;
+
+        /// <summary>The single-instance mutex: one Prisc per user per session.</summary>
+        public static readonly string PriscMutex = "PriscMutex:02c1544e-7d60-435a-bce8-f61496bdbabe." + InstanceScope;
+
         public const string PublishingCompany = "Caelan Sayler";
+
+        /// <summary>
+        /// What makes the single-instance names one user's in one session. Pipe names are
+        /// machine-wide on Windows (and the socket under a shared /tmp on Linux), so the unscoped
+        /// name made a second user's — or a second session's — Prisc collide with the first one's
+        /// pipe, which it may not open (CLOWD-2A), while the session-local mutex let both start.
+        /// Windows: <c>&lt;session id&gt;.&lt;user SID hash&gt;</c>; elsewhere the user name hash
+        /// (the unix "session" is per terminal, not per login). A short hash, not the SID itself:
+        /// see the length limit above.
+        /// </summary>
+        private static string InstanceScope
+        {
+            get
+            {
+                try
+                {
+                    if (OperatingSystem.IsWindows())
+                    {
+                        var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
+                        return Process.GetCurrentProcess().SessionId.ToString(CultureInfo.InvariantCulture) + "." + ShortHash(sid);
+                    }
+
+                    return ShortHash(Environment.UserName);
+                }
+                catch (Exception ex)
+                {
+                    // never fatal: every launch of this user computes the same fallback, so single
+                    // instance still holds — only the cross-user collision comes back
+                    Debug.WriteLine("Constants: could not scope the single-instance names: " + ex.Message);
+                    return "u";
+                }
+            }
+        }
+
+        private static string ShortHash(string value) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)), 0, 4).ToLowerInvariant();
     }
 
     public static class PathConstants

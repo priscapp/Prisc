@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using Prisc.Interop;
 
@@ -61,15 +64,36 @@ namespace Prisc.UI
                     catch (Exception ex)
                     {
                         Debug.WriteLine("No default audio endpoint for " + type + ": " + ex.Message);
-                        SentryConfig.CaptureHandled(ex, "audio.default-endpoint");
+                        // a machine with no microphone (or no speaker) has no default one, which
+                        // Windows reports as ERROR_NOT_FOUND: the plain "Default device" row is right
+                        // there, so nothing failed (CLOWD-A/26/3K — ~1,000 events of nothing)
+                        if (ex.HResult != ERROR_NOT_FOUND)
+                            ReportOnce(ex, "audio.default-endpoint");
                     }
 
                     list.Add(new AudioDeviceInfo(DefaultDeviceId, type, defName));
 
-                    foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
+                    // by index, each device on its own: one that vanishes mid-enumeration or whose
+                    // driver keeps a broken property store must cost that device, not every device
+                    // listed after it (CLOWD-2Z)
+                    var devices = enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active);
+                    var count = devices.Count;
+                    for (var i = 0; i < count; i++)
                     {
-                        using (device)
+                        try
+                        {
+                            using var device = devices[i];
                             list.Add(new AudioDeviceInfo(device.ID, type, device.FriendlyName));
+                        }
+                        catch (Exception ex) when (IsDeviceEnvironmentFailure(ex))
+                        {
+                            Debug.WriteLine($"Skipped audio device {i} ({type}): {ex.Message}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine($"Skipped audio device {i} ({type}): {ex}");
+                            ReportOnce(ex, "audio.enumerate-device");
+                        }
                     }
 
                     return list;
@@ -83,7 +107,7 @@ namespace Prisc.UI
             catch (Exception ex)
             {
                 Debug.WriteLine("Failed to enumerate audio devices (" + type + "): " + ex.Message);
-                SentryConfig.CaptureHandled(ex, "audio.enumerate");
+                ReportOnce(ex, "audio.enumerate");
                 if (list.Count == 0)
                     list.Add(new AudioDeviceInfo(DefaultDeviceId, type, "Default device"));
             }
@@ -100,11 +124,46 @@ namespace Prisc.UI
             if (devices == null)
             {
                 Debug.WriteLine("CoreAudio enumeration failed: " + error?.Message);
-                SentryConfig.CaptureHandled(error, "audio.coreaudio-enumerate");
+                ReportOnce(error, "audio.coreaudio-enumerate");
                 return Array.Empty<AudioDeviceInfo>();
             }
 
             return devices.Select(device => new AudioDeviceInfo(device.Id, type, device.Name)).ToList();
+        }
+
+        /// <summary><c>HRESULT_FROM_WIN32(ERROR_NOT_FOUND)</c>, carried by both the runtime's
+        /// COMException and NAudio 3's CoreAudioException. Matched by code: the message is the
+        /// OS's, localized ("要素が見つかりません。", "Элемент не найден."), and on some machines it
+        /// is a stale COM error description from another call altogether ("oldValue has incorrect
+        /// type for this property", grouped under CLOWD-A by its identical stack).</summary>
+        private const int ERROR_NOT_FOUND = unchecked((int)0x80070490);
+
+        /// <summary>
+        /// A failure reading one device that belongs to the machine, not to Prisc: a COM error
+        /// (the device was removed between the listing and the read — SPAPI_E_NO_SUCH_DEVINST
+        /// 0xE000020B, AUDCLNT_E_DEVICE_INVALIDATED — or its driver's property store is broken),
+        /// or a property of a type its key does not allow, which NAudio's cast rejects. Nothing to
+        /// report: the device is skipped and the rest are listed.
+        /// </summary>
+        private static bool IsDeviceEnvironmentFailure(Exception ex) => ex is COMException or InvalidCastException;
+
+        // (operation, exception type, HRESULT) already reported by this process
+        private static readonly ConcurrentDictionary<string, byte> _reported = new();
+
+        /// <summary>
+        /// Reports a failure the first time this process sees it. The lists are enumerated on
+        /// demand, but on every ask — each recording-strip tile asks whether its source has a
+        /// device, each device menu lists them — so a fault that persists on one machine would
+        /// otherwise be reported hundreds of times (392 events from 11 users).
+        /// </summary>
+        private static void ReportOnce(Exception ex, string operation)
+        {
+            if (ex == null)
+                return;
+
+            var key = operation + "|" + ex.GetType().FullName + "|" + ex.HResult.ToString("X8", CultureInfo.InvariantCulture);
+            if (_reported.TryAdd(key, 0))
+                SentryConfig.CaptureHandled(ex, operation);
         }
     }
 }
