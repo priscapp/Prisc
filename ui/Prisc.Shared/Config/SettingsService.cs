@@ -109,7 +109,8 @@ namespace Prisc.Config
             });
         }
 
-        /// <summary>Writes the settings as indented JSON, atomically (temp file + move-overwrite).</summary>
+        /// <summary>Writes the settings as indented JSON, atomically (temp file + move-overwrite) and
+        /// durably (each write is flushed to disk).</summary>
         public static void Save(SettingsRoot settings) => Save(settings, FilePath);
 
         public static void Save(SettingsRoot settings, string path)
@@ -117,7 +118,7 @@ namespace Prisc.Config
             if (settings == null)
                 throw new ArgumentNullException(nameof(settings));
 
-            var json = JsonSerializer.Serialize(settings, CreateJsonOptions());
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, CreateJsonOptions());
 
             // unique temp name: a fixed name races when two instances save concurrently
             var tempPath = path + "." + Path.GetRandomFileName() + ".~tmp";
@@ -126,7 +127,9 @@ namespace Prisc.Config
 
             WithSharingVioRetry<object>(() =>
             {
-                File.WriteAllText(tempPath, json);
+                // flushed before the rename: the rename is journaled but the data is not, so a power
+                // loss soon after an unflushed write leaves a zero-filled file (CLOWD-24)
+                WriteFlushed(tempPath, bytes);
                 try
                 {
                     File.Move(tempPath, path, overwrite: true);
@@ -136,7 +139,7 @@ namespace Prisc.Config
                     // the atomic replace is denied while another process (editor tab, file
                     // watcher, AV scan) holds the settings file open without delete sharing.
                     // Fall back to writing in place — open handles normally share read/write.
-                    File.WriteAllText(path, json);
+                    WriteFlushed(path, bytes);
                 }
                 finally
                 {
@@ -150,6 +153,16 @@ namespace Prisc.Config
 
                 return null;
             });
+        }
+
+        /// <summary>Writes <paramref name="bytes"/> to <paramref name="path"/> and flushes them through
+        /// the OS cache to the disk. Shares read access, as <see cref="File.WriteAllBytes"/> does,
+        /// so the in-place write works while another process has the file open for reading.</summary>
+        private static void WriteFlushed(string path, byte[] bytes)
+        {
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(flushToDisk: true);
         }
 
         public static JsonSerializerOptions CreateJsonOptions()
