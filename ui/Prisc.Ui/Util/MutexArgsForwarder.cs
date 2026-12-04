@@ -4,10 +4,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Text.Json;
+using Prisc.UI.Helpers;
 
 namespace Prisc.Util
 {
@@ -69,7 +73,7 @@ namespace Prisc.Util
             bool created;
             try
             {
-                _mutex = new Mutex(false, Constants.PriscMutex, out created);
+                _mutex = CreateMutex(out created);
             }
             catch (Exception ex)
             {
@@ -90,6 +94,22 @@ namespace Prisc.Util
                     // must never pop a window on the instance that is already running.
                     if (!Program.IsAutoStarted || (args != null && args.Length > 0))
                         await SendArgsToRemote(args ?? Array.Empty<string>());
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    // The running instance's pipe refuses us. CLOWD-3G was an elevated instance,
+                    // whose default pipe DACL lets everyone but administrators only read, reached
+                    // by a launch that was not; the pipe now grants this user (CreatePipeServer),
+                    // so this should be gone — reported under its own operation so a remaining
+                    // case is seen. Nothing here can reach that instance, and starting a second
+                    // copy beside it would double the tray icon and every hotkey, so say so rather
+                    // than failing startup with a stack trace.
+                    Debug.WriteLine("MutexArgsForwarder: the running instance refused the arguments: " + ex.Message);
+                    SentryConfig.CaptureHandled(ex, "mutex.forward-denied");
+                    await NiceDialog.ShowNoticeAsync(null, NiceDialogIcon.Warning,
+                        "Prisc is already running, but this copy cannot reach it (it may be running with administrator rights). " +
+                        "Exit Prisc from its tray icon and start it again.",
+                        "Prisc is already running");
                 }
                 finally
                 {
@@ -176,9 +196,7 @@ namespace Prisc.Util
 
             async Task AcceptConnection()
             {
-                using var server = new NamedPipeServerStream(
-                    Constants.PriscNamedPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                using var server = CreatePipeServer();
 
                 await server.WaitForConnectionAsync(token.Token);
 
@@ -229,6 +247,51 @@ namespace Prisc.Util
                     catch (OperationCanceledException) { return; }
                 }
             }
+        }
+
+        /// <summary>The single-instance mutex. On Windows its DACL grants the current user, so a
+        /// launch at the other elevation level (the same user, elevated or not) can open what the
+        /// first one created: the default DACL of an elevated process's object grants only
+        /// administrators and SYSTEM, and the failed open used to read as "no other instance".
+        /// Full control because opening an existing mutex through <see cref="MutexAcl"/> asks for
+        /// it.</summary>
+        private static Mutex CreateMutex(out bool created)
+        {
+            if (!OperatingSystem.IsWindows())
+                return new Mutex(false, Constants.PriscMutex, out created);
+
+            var security = new MutexSecurity();
+            security.AddAccessRule(new MutexAccessRule(CurrentUserSid(), MutexRights.FullControl, AccessControlType.Allow));
+            return MutexAcl.Create(false, Constants.PriscMutex, out created, security);
+        }
+
+        /// <summary>One listening instance of the single-instance pipe. On Windows its DACL grants
+        /// the current user read/write — what a client connecting to send needs — so a launch that
+        /// is not elevated can reach an instance that is (CLOWD-3G): the default DACL of an elevated
+        /// process's pipe lets everyone but administrators only read. Also new instances, which
+        /// the listen loop creates while a slow client may still hold the previous one open.</summary>
+        private static NamedPipeServerStream CreatePipeServer()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return new NamedPipeServerStream(
+                    Constants.PriscNamedPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            }
+
+            var security = new PipeSecurity();
+            security.AddAccessRule(new PipeAccessRule(CurrentUserSid(),
+                PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
+            return NamedPipeServerStreamAcl.Create(
+                Constants.PriscNamedPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous, inBufferSize: 0, outBufferSize: 0, security);
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static SecurityIdentifier CurrentUserSid()
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User ?? throw new InvalidOperationException("The current user has no SID.");
         }
 
         private static void TryDeleteStalePipe()
