@@ -4,6 +4,7 @@ pub(crate) mod com;
 pub(crate) mod devices;
 pub(crate) mod gpu;
 pub(crate) mod idle;
+pub(crate) mod package;
 pub(crate) mod process;
 pub(crate) mod system;
 pub(crate) mod window;
