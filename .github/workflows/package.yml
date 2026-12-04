@@ -1,0 +1,91 @@
+name: Package
+
+# Merges the three builds for one rid: the C# publish is the package directory, the Rust
+# binaries go beside Prisc.Ui, and the recorder goes in recorder/. Pure file shuffling, so it
+# runs on Linux for every rid; Info-ZIP's unzip and zip there keep the macOS execute bits
+# and the recorder's framework symlinks, as they did on the macOS runner.
+#
+# Each package is the published Prisc.Ui app (build-csharp.yml) with the Rust binaries beside
+# it (build-rust.yml) and the recorder (recorder-windows.yml, recorder-macos.yml) in a
+# recorder/ subdirectory, the layout ScreenCaptureService/HelperLocator expects. Every package
+# except osx-x64 (which upstream ONNX Runtime no longer supports) also carries the prisc_ai
+# inference binary (OCR, matting, denoising) with its execution-provider dylibs. release.yml
+# publishes the prisc-<rid> artifacts from a completed CI run.
+
+on:
+  workflow_call:
+
+jobs:
+  package:
+    name: ${{ matrix.rid }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64, osx-x64, osx-arm64]
+    steps:
+      - name: Download C# publish
+        uses: actions/download-artifact@v8
+        with:
+          name: csharp-${{ matrix.rid }}
+          path: artifacts
+
+      - name: Download rust binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: rust-${{ matrix.rid }}
+          path: artifacts
+
+      - name: Download recorder
+        uses: actions/download-artifact@v8
+        with:
+          name: recorder-${{ matrix.rid }}
+          path: artifacts
+
+      # Each archive holds its members at the root. The Rust stage goes in after the C#
+      # publish and wins any collision (-o), as its copy steps did when this was one job.
+      - name: Assemble package
+        run: |
+          unzip -q "artifacts/csharp-${{ matrix.rid }}.zip" -d publish
+          unzip -qo "artifacts/rust-${{ matrix.rid }}.zip" -d publish
+          unzip -q "artifacts/recorder-${{ matrix.rid }}.zip" -d publish/recorder
+
+      # Checked against tools/staging/shipped.sh, the list the three builds staged from, so a
+      # binary that fell out of one of them fails here rather than in a release.
+      - name: Checkout (staging scripts)
+        uses: actions/checkout@v7
+        with:
+          path: src
+          sparse-checkout: tools/staging
+
+      - name: Verify package contents
+        run: src/tools/staging/verify-package.sh "${{ matrix.rid }}" publish
+
+      # upload-artifact does not preserve unix file modes, but a zip does. The checks make sure
+      # the hop through this Linux runner kept the apphost's execute bit and the recorder's
+      # framework symlinks.
+      - name: Zip package (macOS)
+        if: startsWith(matrix.rid, 'osx-')
+        run: |
+          set -euo pipefail
+          zip="prisc-${{ matrix.rid }}.zip"
+          (cd publish && zip -qry "../$zip" .)
+          zipinfo "$zip" | grep -E ' Prisc\.Ui$' | grep -q '^-rwx' || { echo "::error::package lost the execute bit"; exit 1; }
+          [ "$(zipinfo "$zip" | grep -c '^l')" -gt 0 ] || { echo "::error::package lost the recorder's symlinks"; exit 1; }
+
+      - name: Upload package (macOS)
+        if: startsWith(matrix.rid, 'osx-')
+        uses: actions/upload-artifact@v7
+        with:
+          name: prisc-${{ matrix.rid }}
+          path: prisc-${{ matrix.rid }}.zip
+          if-no-files-found: error
+
+      - name: Upload package (Windows)
+        if: startsWith(matrix.rid, 'win-')
+        uses: actions/upload-artifact@v7
+        with:
+          name: prisc-${{ matrix.rid }}
+          path: publish/
+          if-no-files-found: error

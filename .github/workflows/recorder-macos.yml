@@ -1,0 +1,162 @@
+name: Recorder (macOS)
+
+# Reusable build of the recorder stack (crates/prisc_recorder, prisc_share_region,
+# prisc_vid2gif and libobs.framework from the obs-studio submodule, built by
+# prisc_obs_sys via CMake) for macOS: recorder-osx-arm64 and recorder-osx-x64.
+# Its siblings recorder-windows.yml and recorder-linux.yml build the other
+# platforms; ci.yml calls all three side by side.
+#
+# Each artifact `recorder-<rid>` holds one archive, `recorder-<rid>.zip`, whose
+# members sit at the archive root; package.yml unpacks it into
+# publish/recorder/, the folder HelperLocator resolves. Staging is
+# tools/staging/stage-recorder.sh, the same script build.sh runs.
+#
+# libobs is 20-40 min cold, so each leg caches its whole target dir (the OBS
+# build tree and the recorder's Rust deps) per arch (see
+# .github/actions/setup-obs-build). The self-hosted macOS pool has a cache of
+# its own, so these legs save from any branch.
+#
+# No step tags the tagless obs-studio checkout for OBS's `git describe --tags`
+# version discovery: the top-level configure gets -DOBS_VERSION_OVERRIDE.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # macOS: Xcode generator, prisc_obs_sys builds libobs.framework. Both slices
+  # run on the self-hosted arm64 pool; the x64 slice is cross-compiled via
+  # `--target x86_64-apple-darwin` (build.rs forwards the arch to
+  # CMAKE_OSX_ARCHITECTURES; OBS's macOS prebuilt deps are universal). The Stage
+  # step (stage-recorder.sh) assembles a self-contained, relocatable bundle
+  # (framework + graphics modules + dep dylibs + plugins), rewrites rpaths to
+  # @executable_path, and the Archive step zips it with ditto (symlinks and
+  # modes intact) for upload. release.yml's vpk pack then signs and notarizes
+  # the whole recorder/ tree inside the app bundle (Contents/MacOS/recorder/).
+  # ---------------------------------------------------------------------------
+  macos:
+    name: ${{ matrix.rid }}
+    # The self-hosted arm64 pool, like every macOS job. OBS 32.2.2's CMake
+    # requires the macOS 26.5 SDK, so its image must select Xcode 26.5+ (checked
+    # below; the job does not switch or install toolchains on the runner). Both
+    # the arm64 (native) and x64 (cross) slices run on it.
+    runs-on: csr-mac-arm64-sm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-arm64
+            arch: arm64
+            triple: aarch64-apple-darwin
+            target_flag: ""
+            outdir: target/release
+          - rid: osx-x64
+            arch: x64
+            triple: x86_64-apple-darwin
+            target_flag: --target x86_64-apple-darwin
+            outdir: target/x86_64-apple-darwin/release
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout (recursive submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # build.rs uses the Xcode generator + enable_language(Swift); the CLT
+      # alone are not enough. Both come from the runner image.
+      - name: Check Xcode and cmake
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          case "$(xcode-select -p)" in
+            *CommandLineTools*) echo "::error::the runner image selects the Command Line Tools; select a full Xcode 26.5+"; exit 1 ;;
+          esac
+          cmake --version || { echo "::error::cmake (>= 3.28) is missing from the runner image"; exit 1; }
+
+      # The x64 slice cross-compiles, so its target must be installed.
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - name: Toolchain diagnostics
+        run: |
+          rustc --version
+          cargo --version
+          clang --version
+          echo "Target: ${{ matrix.triple }}"
+
+      # prisc_obs_sys has no build-dir override on macOS; the OBS build lands in
+      # its OUT_DIR, under the target dir with the rest.
+      - name: Restore the recorder build cache
+        id: cache
+        uses: ./.github/actions/setup-obs-build
+        with:
+          arch: ${{ matrix.arch }}
+          toolchain: ${{ steps.toolchain.outputs.cachekey }}
+
+      - name: Build (release)
+        run: cargo build --release -p prisc_recorder -p prisc_share_region -p prisc_vid2gif ${{ matrix.target_flag }}
+
+      - name: Test (release, unit tests only)
+        # Only the arm64 slice is native to the arm64 runner; the x64 slice is
+        # cross-compiled and cannot execute here (no Rosetta). The same unit
+        # tests run on the arm64 mac and on both Windows arches, so coverage is
+        # preserved.
+        if: matrix.arch == 'arm64'
+        run: |
+          cargo test --release -p prisc_recorder -p prisc_obs_platform -p prisc_share_region ${{ matrix.target_flag }}
+          # prisc_vid2gif links the FFmpeg dylibs directly — its integration tests
+          # are self-contained (repo fixtures + generated raw video inputs).
+          cargo test --release -p prisc_vid2gif ${{ matrix.target_flag }}
+          cargo test --release -p prisc_ffmpeg_sys ${{ matrix.target_flag }}
+
+      # The arm64 slice also runs a vid2gif conversion and a foreign dlopen of
+      # the dep dylibs; the cross-compiled x64 slice cannot execute here.
+      - name: Stage artifact (self-contained bundle)
+        run: tools/staging/stage-recorder.sh "${{ matrix.rid }}" "${{ matrix.outdir }}" "dist/recorder-${{ matrix.rid }}"
+
+      - name: Save the recorder build cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.cache.outputs.path }}
+          key: ${{ steps.cache.outputs.key }}
+
+      # The staged tree is correct (755 executables, symlinked dylib aliases,
+      # a symlinked libobs.framework), but actions/upload-artifact does not
+      # preserve modes and follows symlinks, so uploading the tree ships 644
+      # binaries, triplicated dylibs and a framework codesign rejects as
+      # "bundle format is ambiguous". Archive here and upload the archive;
+      # package.yml unzips it. ditto keeps symlinks and modes; no
+      # --keepParent so members sit at the archive root (the layout consumers
+      # unzip into a directory of their own); --norsrc so no xattrs become
+      # `._*` AppleDouble entries (embedded code signatures live in the
+      # Mach-O, nothing here needs a resource fork).
+      - name: Archive bundle
+        run: |
+          set -euo pipefail
+          dist="dist/recorder-${{ matrix.rid }}"
+          zip="$dist.zip"
+          ditto -c -k --norsrc "$dist" "$zip"
+          echo "symlink entries: $(zipinfo "$zip" | grep -c '^l' || true)"
+          zipinfo "$zip" | grep -E ' (prisc_recorder|prisc_vid2gif|obs-ffmpeg-mux)$'
+          [ "$(zipinfo "$zip" | grep -c '^l')" -gt 0 ] || { echo "::error::archive lost its symlinks"; exit 1; }
+          zipinfo "$zip" | grep -E ' prisc_recorder$' | grep -q '^-rwx' || { echo "::error::archive lost the execute bit"; exit 1; }
+          ls -la "$zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: recorder-${{ matrix.rid }}
+          path: dist/recorder-${{ matrix.rid }}.zip
+          if-no-files-found: error
+          # Already a zip; re-deflating it only costs time.
+          compression-level: 0

@@ -1,0 +1,139 @@
+name: Recorder (Windows)
+
+# Reusable build of the recorder stack (crates/prisc_recorder, prisc_share_region,
+# prisc_vid2gif and libobs from the obs-studio submodule, built by prisc_obs_sys
+# via CMake) for Windows: recorder-win-x64 and recorder-win-arm64. Its siblings
+# recorder-macos.yml and recorder-linux.yml build the other platforms; ci.yml
+# calls all three side by side.
+#
+# Each artifact `recorder-<rid>` holds one archive, `recorder-<rid>.zip`, whose
+# members sit at the archive root; package.yml unpacks it into
+# publish/recorder/, the folder HelperLocator resolves. Staging is
+# tools/staging/stage-recorder.sh, the same script build.sh runs.
+#
+# The recorder workflows are the only CI jobs that check out the submodules.
+# libobs is 20-40 min cold, so each leg caches its whole target dir (the OBS
+# build tree and the recorder's Rust deps) per OS and arch (see
+# .github/actions/setup-obs-build), saved from master only: the GitHub-hosted
+# runners share the repo's 10 GB cache.
+#
+# No step tags the tagless obs-studio checkout for OBS's `git describe --tags`
+# version discovery: the top-level configure gets -DOBS_VERSION_OVERRIDE, and
+# the Windows child configures that ignore it are covered by prisc_obs_sys's
+# ensure_obs_version_tag, which tags HEAD before every configure.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Windows: Visual Studio generator (newest installed VS, -A per arch),
+  # prisc_obs_sys builds libobs into target/obs-<arch>, and the prisc_recorder
+  # build.rs assembles a self-contained runtime tree in target/release. That
+  # whole tree, zipped, is the artifact. Each arch builds natively on its
+  # matching runner (windows-2022 = x64, windows-11-arm = arm64), so no
+  # --target / cross toolchain is needed.
+  # ---------------------------------------------------------------------------
+  windows:
+    name: ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # prisc_obs_sys picks the CMake generator from the newest installed VS
+          # (vswhere), so either VS 2022 or VS 2026 images work. windows-11-arm
+          # moved to the VS 2026 image in Oct 2026; x64 stays on windows-2022.
+          - rid: win-x64
+            arch: x64
+            runner: windows-2022
+          - rid: win-arm64
+            arch: arm64
+            runner: windows-11-arm
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - name: Checkout (recursive submodules)
+        uses: actions/checkout@v7
+        with:
+          # obs-studio must be recursive: obs-browser / obs-websocket submodule
+          # dirs must EXIST even though disabled, or their CMakeLists FATAL_ERROR.
+          submodules: recursive
+
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Toolchain diagnostics
+        run: |
+          cmake --version
+          rustc --version
+          cargo --version
+          Write-Host "Target arch: ${{ matrix.arch }}"
+          Write-Host "LIBCLANG_PATH=$env:LIBCLANG_PATH"
+          if (Test-Path "$env:LIBCLANG_PATH\libclang.dll") {
+            Write-Host "libclang.dll: found"
+          } else {
+            Write-Host "::warning::libclang.dll not found at LIBCLANG_PATH ($env:LIBCLANG_PATH) - bindgen may fail"
+          }
+
+      - name: Restore the recorder build cache
+        id: cache
+        uses: ./.github/actions/setup-obs-build
+        with:
+          arch: ${{ matrix.arch }}
+          toolchain: ${{ steps.toolchain.outputs.cachekey }}
+
+      - name: Build (release)
+        run: cargo build --release -p prisc_recorder -p prisc_share_region -p prisc_vid2gif
+
+      - name: Test (release, unit tests only)
+        run: |
+          # prisc_recorder links obs.dll (import lib). Its build.rs assembles
+          # the runtime DLLs in target/release, which cargo test puts on the
+          # test executables' PATH.
+          cargo test --release -p prisc_recorder -p prisc_obs_platform -p prisc_share_region
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # prisc_vid2gif links the bundled FFmpeg DLLs; its tests are fully
+          # self-contained (repo fixtures + generated raw inputs + a GIF
+          # byte-stream validator). prisc_ffmpeg_sys verifies linkage + ABI version.
+          cargo test --release -p prisc_vid2gif
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release -p prisc_ffmpeg_sys
+
+      # The runtime tree prisc_recorder's build.rs assembled in target/release,
+      # plus the VC++ runtime the /MD-built libobs, plugins and FFmpeg DLLs import.
+      - name: Stage artifact
+        shell: bash
+        run: tools/staging/stage-recorder.sh "${{ matrix.rid }}" target/release "dist/recorder-${{ matrix.rid }}"
+
+      - name: Save the recorder build cache
+        if: github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.cache.outputs.path }}
+          key: ${{ steps.cache.outputs.key }}
+
+      # Archive in the build job so the artifact is one file with the members at
+      # the archive root; package.yml expands it into publish/recorder.
+      - name: Archive bundle
+        run: |
+          $dist = "dist/recorder-${{ matrix.rid }}"
+          Compress-Archive -Path "$dist/*" -DestinationPath "$dist.zip" -CompressionLevel Optimal
+          Get-Item "$dist.zip" | Select-Object Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: recorder-${{ matrix.rid }}
+          path: dist/recorder-${{ matrix.rid }}.zip
+          if-no-files-found: error
+          # Already a zip; re-deflating it only costs time.
+          compression-level: 0

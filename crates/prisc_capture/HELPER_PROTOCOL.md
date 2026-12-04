@@ -574,7 +574,7 @@ protocol constants (`IpcProtocol`: version, line limit, self-exit margin, the fr
 texts) and the helper names (`HelperNames`), plus the framing golden vectors into
 `ui/Prisc.Ipc.Tests/Generated/FramingVectors.g.cs`. `cargo test -p prisc_codegen` fails when a
 checked-in file differs; regenerate with `cargo codegen`. The Rust CI gate runs an explicit
-per-crate list (`ci.yml`, "Rust gate"):
+per-crate list (`lint.yml` and `test-rust.yml`):
 
 ```
 cargo clippy -p prisc_ipc --all-targets -- -D warnings
@@ -652,7 +652,7 @@ interop of its own: the stdout guard, the kill-on-close job and the foreground g
 prisc_interop exports reached through `ui/Prisc.Interop` (`StdoutGuard`, `KillOnCloseJob`,
 `Foreground`), and executable names and the probe come from `NativeProbe`. Referenced by Prisc.VideoSDK, Prisc.Ui and
 Prisc.VideoRender. New `ui/Prisc.Ipc.Tests` (xunit, like Prisc.Shared.Tests), added to
-`Prisc.slnx` and to the `ci.yml` UI gate (§6).
+`Prisc.slnx` and to `test-csharp.yml` (§6).
 
 Files:
 
@@ -922,7 +922,7 @@ marks the writer closed and raises `OnQuit` after the lock is released). The gen
 (samples included), `catalog_hash`, the generator, and the checked-in
 `ui/Prisc.Ipc/Generated/HelperMessages.g.cs` plus a minimal `ui/Prisc.Ipc/Prisc.Ipc.csproj`
 that compiles it and a minimal `ui/Prisc.Ipc.Tests` running the sample round-trip. Add the
-`prisc_ipc` clippy/test lines and the `Prisc.Ipc.Tests` line to `ci.yml` (§6). No helper
+`prisc_ipc` clippy/test lines and the `Prisc.Ipc.Tests` line to `lint.yml`, `test-rust.yml` and `test-csharp.yml` (§6). No helper
 changes. Both halves branch from this commit; neither edits the catalog afterwards without
 regenerating and telling the other (the hash makes a forgotten regeneration fail loudly).
 
@@ -998,7 +998,7 @@ Deleted Rust code: `prisc_recorder/src/commands.rs` `parse_command` and its test
    §7.4), branch crash accounting on the fatal `error` code.
 4. `Prisc.VideoRender/Program.cs`: `IpcChild` (fd-level guard), `job` catalog, `cancelled`
    spelling.
-5. Env vars: `ci.yml` sets `PRISC_HELPERS_DIR=$(pwd)` (the directory holding `recorder/`) in
+5. Env vars: `test-video.yml` sets `PRISC_HELPERS_DIR=$(pwd)` (the directory holding `recorder/`) in
    place of `PRISC_RECORDER_PATH`; `BUILDING.md` documents `PRISC_HELPERS_DIR` (path list,
    with the dev value of §7.1) and `PRISC_FFMPEG_PATH` only.
 6. `VideoCapturePage`: drop the `ObsCapabilities` probes (window capture and mkv are always
@@ -1070,7 +1070,7 @@ Known recorder bug, outside this change: a `pause` followed at once by `resume` 
 `quit` hang until `STOP_DEADLINE`, ending in `done{failed}` with code -99 and a truncated file.
 It reproduces at dd5f024fd, before this change, so it is not a regression of the protocol work.
 
-Not yet run on Windows: the `ci.yml` Rust gate on `windows-latest`, which runs
+Not yet run on Windows: the `test-rust.yml` gate on `windows-latest`, which runs
 `guard::tests::private_stdout_is_not_inherited_and_fd1_goes_to_stderr` and so checks the
 Windows stdout guard of §3.2 for the first time. Linux is unbuilt for the same change.
 

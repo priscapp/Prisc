@@ -2,7 +2,7 @@
 # Assembles the self-contained recorder runtime (the recorder/ folder beside
 # Prisc.Ui, which HelperLocator resolves) from a cargo profile dir that a
 # release build of the recorder packages (shipped.sh: recorder_packages) has
-# filled, and checks it. Used by build.sh and build-recorder.yml.
+# filled, and checks it. Used by build.sh and the recorder-*.yml workflows.
 #
 #   stage-recorder.sh <rid> <cargo profile dir> <dest>
 #

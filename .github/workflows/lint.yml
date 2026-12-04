@@ -1,0 +1,116 @@
+name: Lint
+
+# Format, clippy, the crate boundaries, the Linux cross-check and the native-interop check, on
+# Windows and macOS. Checks whose result does not depend on the OS run on Windows only. Runs
+# beside test-rust.yml and test-csharp.yml; ci.yml calls all three with no needs.
+#
+# Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
+# repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
+# has a cache of its own, so it saves from any branch.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The debug jobs keep line tables only: full debuginfo doubled their caches and link times,
+  # and line numbers in a test backtrace are all CI reads. Part of rust-cache's key, so keep it
+  # identical across lint.yml, test-rust.yml, test-csharp.yml and test-video.yml.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  lint:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: csr-mac-arm64-sm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # C# reaches natives only through ui/Prisc.Interop (generated from crates/prisc_interop);
+      # every other site is a line in tools/native-interop-allowlist. Cheap, so it runs first.
+      - name: Native interop check
+        if: runner.os == 'Windows'
+        run: tools/check-native-interop.sh
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ runner.os == 'Windows' && 'x86_64-unknown-linux-gnu' || '' }}
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
+
+      # Covers the whole workspace; the imported recorder crates opt out of formatting through
+      # their own rustfmt.toml.
+      - name: Format
+        if: runner.os == 'Windows'
+        run: cargo fmt --check
+
+      # App crates only. The recorder crates build libobs from their build scripts, so they
+      # are built and tested in the recorder-*.yml workflows (their clippy is not gated yet).
+      # One call per crate, never several -p together: that would unify dependency features
+      # across them, so a crate that only compiles because a sibling enables a feature would pass.
+      - name: Clippy
+        run: |
+          cargo clippy -p prisc_ipc --all-targets -- -D warnings
+          cargo clippy -p prisc_shared --all-targets -- -D warnings
+          cargo clippy -p prisc_desktop --all-targets -- -D warnings
+          cargo clippy -p prisc_telemetry --all-targets -- -D warnings
+          cargo clippy -p prisc_hotkeys --all-targets -- -D warnings
+          # prisc_capture has always been gated without --all-targets; widening that is a change of its own.
+          cargo clippy -p prisc_capture -- -D warnings
+          cargo clippy -p prisc_scroll_driver --all-targets -- -D warnings
+          cargo clippy -p prisc_ai --all-targets -- -D warnings
+          cargo clippy -p prisc_platform --all-targets -- -D warnings
+          cargo clippy -p prisc_interop --all-targets -- -D warnings
+          cargo clippy -p prisc_codegen --all-targets -- -D warnings
+
+      # The shell extension is a Windows COM dll and an empty crate elsewhere.
+      - name: Clippy (shell extension)
+        if: runner.os == 'Windows'
+        run: cargo clippy -p prisc_shell_ext -- -D warnings
+
+      # The in-process library and the code generator must never link Sentry (prisc_interop only),
+      # prisc_ai or anything from the recorder stack: those run as their own processes. The cheap
+      # early signal; build-rust.yml checks the shipped artifact itself.
+      - name: Crate boundaries
+        if: runner.os == 'Windows'
+        run: |
+          separate='prisc_recorder|prisc_share_region|prisc_obs[a-z0-9_]*|prisc_vid2gif|prisc_ffmpeg_sys|prisc_build_support|prisc_ai'
+          # Captured first: inside an `if` condition a failing cargo tree would just read as "no match".
+          interop_tree=$(cargo tree -p prisc_interop -e normal --target all --prefix none)
+          codegen_tree=$(cargo tree -p prisc_codegen -e normal --target all --prefix none)
+          if grep -wE "sentry|$separate" <<<"$interop_tree"; then
+            echo "::error::prisc_interop depends on Sentry, prisc_ai or a recorder-stack crate (listed above)"
+            exit 1
+          fi
+          if grep -wE "$separate" <<<"$codegen_tree"; then
+            echo "::error::prisc_codegen depends on prisc_ai or a recorder-stack crate (listed above)"
+            exit 1
+          fi
+
+      # prisc_hotkeys has no Linux backend yet, but Key/Gesture still build there, and CI has
+      # no Linux app leg. prisc_platform and prisc_interop prove every unsupported arm compiles;
+      # prisc_shared and prisc_desktop are what the Linux recorder stack depends on
+      # unconditionally. Plain Rust on Linux, so clippy needs no linker. One call per crate.
+      - name: Linux cross-check
+        if: runner.os == 'Windows'
+        run: |
+          cargo clippy -p prisc_hotkeys --target x86_64-unknown-linux-gnu -- -D warnings
+          cargo clippy -p prisc_platform --target x86_64-unknown-linux-gnu -- -D warnings
+          cargo clippy -p prisc_interop --target x86_64-unknown-linux-gnu -- -D warnings
+          cargo clippy -p prisc_shared --target x86_64-unknown-linux-gnu -- -D warnings
+          cargo clippy -p prisc_desktop --target x86_64-unknown-linux-gnu -- -D warnings

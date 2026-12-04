@@ -1,0 +1,67 @@
+name: Test Rust
+
+# cargo test of the app crates on Windows and macOS. The self-hosted macOS pool runs each job
+# in its own VM with a desktop session, so the tests that need one (hooks, windows) run there
+# as they do on Windows. The recorder crates are tested in the recorder-*.yml workflows.
+#
+# Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
+# repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
+# has a cache of its own, so it saves from any branch.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The debug jobs keep line tables only: full debuginfo doubled their caches and link times,
+  # and line numbers in a test backtrace are all CI reads. Part of rust-cache's key, so keep it
+  # identical across lint.yml, test-rust.yml, test-csharp.yml and test-video.yml.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test-rust:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: csr-mac-arm64-sm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
+
+      # One call per crate, for the reason given at lint.yml's Clippy step.
+      - name: Tests
+        run: |
+          cargo test -p prisc_ipc
+          cargo test -p prisc_shared
+          cargo test -p prisc_desktop
+          cargo test -p prisc_telemetry
+          cargo test -p prisc_capture
+          cargo test -p prisc_scroll_driver
+          cargo test -p prisc_ai
+          cargo test -p prisc_platform
+          # Fails on a stale, missing or orphaned generated file and on any prisc_interop crate rule.
+          cargo test -p prisc_codegen
+          # Real hooks and windows, so these need a desktop session. prisc_interop includes the
+          # harness = false main_thread_* targets, which run on the real main thread on macOS.
+          cargo test -p prisc_hotkeys
+          cargo test -p prisc_interop
+
+      - name: Tests (shell extension)
+        if: runner.os == 'Windows'
+        run: cargo test -p prisc_shell_ext

@@ -96,7 +96,7 @@ Roughly a hundred tests — every encode, render, composition-player, filmstrip,
 sidecar test — skip rather than fail when FFmpeg is missing, so check for `Skipped: 0` before
 believing a green run.
 
-The screen capture overlay is a separate Rust binary (`prisc_capture`); the tray app / editor is the Avalonia project `Prisc.Ui`. For video recording, Prisc runs the recorder (`prisc_recorder`, built from `crates/prisc_recorder` in this repository) from a `recorder/` directory alongside the Prisc.Ui binary — see `.github/workflows/ci.yml` (which merges the outputs of `build-ui.yml`, `build-rust.yml` and `build-recorder.yml` in the same folder) for how release packages are assembled.
+The screen capture overlay is a separate Rust binary (`prisc_capture`); the tray app / editor is the Avalonia project `Prisc.Ui`. For video recording, Prisc runs the recorder (`prisc_recorder`, built from `crates/prisc_recorder` in this repository) from a `recorder/` directory alongside the Prisc.Ui binary — see `.github/workflows/package.yml` (which merges the outputs of `build-csharp.yml`, `build-rust.yml` and `recorder-windows.yml` / `recorder-macos.yml` in the same folder) for how release packages are assembled.
 
 The video editor runs on Windows and macOS alike. Platform-specific pieces: the frame compositor
 renders on Direct3D 12 or Metal (`GpuSurfaceFactory`, with a CPU fallback either way), video decode
@@ -257,7 +257,7 @@ The build scripts stage the runtime next to the binaries:
   re-signed), so that, as on Windows, the profile dir holds a loadable FFmpeg runtime. The
   self-contained, relocatable `recorder/` folder (framework + graphics modules + those dylibs +
   `.plugin` bundles, with `@executable_path/Frameworks` rpaths) is assembled by the stage step in
-  `.github/workflows/build-recorder.yml`.
+  `.github/workflows/recorder-macos.yml`.
 
 The bundled layout is discovered automatically, but libobs's paths can be overridden:
 `OBS_PLUGIN_PATH`, `OBS_PLUGIN_DATA_PATH` and `OBS_DATA_PATH` point it at plugin binaries, plugin

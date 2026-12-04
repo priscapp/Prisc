@@ -2,7 +2,7 @@
 # Checks an assembled package directory (the UI publish with the app's Rust
 # binaries beside Prisc.Ui and the recorder in recorder/) against the list in
 # shipped.sh, so a binary that silently fell out of one of the three builds
-# fails here instead of on a user's machine. Used by ci.yml's package job.
+# fails here instead of on a user's machine. Used by package.yml.
 #
 #   verify-package.sh <rid> <package dir> [--local]
 #

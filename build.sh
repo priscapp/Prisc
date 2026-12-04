@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Local release build of a Prisc package for the host platform, the same
-# directory layout CI's package job assembles (ci.yml).
+# directory layout CI's package job assembles (package.yml).
 #
 # Usage: ./build.sh <version>
 #
 # 1. dotnet publish Prisc.Ui and Prisc.VideoRender (Release, self-contained,
-#    host RID, multi-file like build-ui.yml: vpk pack needs that) into
+#    host RID, multi-file like build-csharp.yml: vpk pack needs that) into
 #    build/<version>/<rid>
 # 2. cargo build --release of the app crates and stage them beside Prisc.Ui
 #    (tools/staging/stage-app.sh, the same script build-rust.yml runs)
 # 3. cargo build --release of the recorder stack (prisc_recorder,
 #    prisc_share_region, prisc_vid2gif, plus libobs via CMake: 20-40 min cold,
 #    see BUILDING.md for its prerequisites) and stage its runtime into
-#    recorder/ (tools/staging/stage-recorder.sh, as build-recorder.yml does)
+#    recorder/ (tools/staging/stage-recorder.sh, as the recorder-*.yml workflows do)
 # 4. check the result with tools/staging/verify-package.sh, as CI does
 #
 # The shell extension's sparse MSIX and the macOS apphost SDK stamp are CI
-# only (build-rust.yml, build-ui.yml).
+# only (build-rust.yml, build-csharp.yml).
 #
 # Works on macOS (arm64, x64), Linux (x64, arm64) and on Windows (x64, ARM64)
 # under git bash. On Linux the recorder is staged by stage-bundle.sh with CI's

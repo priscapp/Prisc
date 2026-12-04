@@ -1,0 +1,105 @@
+name: Test C#
+
+# The prisc_interop build checks, the dotnet test suites (all but Prisc.VideoSDK.Tests, which
+# is test-video.yml) and the interop probe, on Windows and macOS.
+#
+# Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
+# repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
+# has a cache of its own, so it saves from any branch.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The debug jobs keep line tables only: full debuginfo doubled their caches and link times,
+  # and line numbers in a test backtrace are all CI reads. Part of rust-cache's key, so keep it
+  # identical across lint.yml, test-rust.yml, test-csharp.yml and test-video.yml.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test-csharp:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: csr-mac-arm64-sm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # nbgv needs full history to compute the version height.
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
+
+      # SDK 11 is required: the projects target net11.0.
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      # The library the dotnet tests load: the loader finds target/debug by walking up from the
+      # test binaries. Fails on cargo's "`default-features` is ignored for X" warning (a dependency
+      # line silently enabling more than it asks for; cargo wraps the key in backticks) and on
+      # ld64's "duplicate symbol" warning (a dependency's #[no_mangle] colliding with an export;
+      # ld64 keeps one and only warns). On macOS it also fails on any exported symbol other than
+      # _prisc_* (an #[export_name] static, such as objc2's define_class! emits), the same check
+      # stage-app.sh makes on the release artifact, so it shows up here first.
+      - name: Build prisc_interop (debug)
+        run: |
+          cargo build -p prisc_interop 2>&1 | tee "$RUNNER_TEMP/interop-build.log"
+          if grep -E ".?default-features.? is ignored|duplicate symbol" "$RUNNER_TEMP/interop-build.log"; then
+            echo "::error::the prisc_interop build printed a default-features or duplicate symbol warning"
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            foreign=$(nm -gU target/debug/libprisc_interop.dylib | awk 'NF { print $NF }' | grep -v '^_prisc_' || true)
+            if [ -n "$foreign" ]; then
+              echo "::error::libprisc_interop.dylib exports symbols other than _prisc_*: $(echo "$foreign" | tr '\n' ' ')"
+              exit 1
+            fi
+          fi
+
+      # Prisc.VideoSDK.Tests runs in test-video.yml, which waits for this run's recorder payload.
+      # PRISC_INTEROP_REQUIRED turns a missing or stale library into a failure instead of a skip.
+      - name: dotnet tests
+        env:
+          PRISC_INTEROP_REQUIRED: "1"
+        run: |
+          dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj -c Release --nologo
+          dotnet test ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj -c Release --nologo
+          dotnet test ui/Prisc.Drawing.Tests/Prisc.Drawing.Tests.csproj -c Release --nologo
+          dotnet test ui/Prisc.Ipc.Tests/Prisc.Ipc.Tests.csproj -c Release --nologo
+          dotnet test ui/Prisc.Ui.Tests/Prisc.Ui.Tests.csproj -c Release --nologo
+
+      # tools/ci/interop-probe.sh: every C# facade and wrapper once in the real app. Runs even when
+      # an earlier test step failed, so every run yields the probe JSON.
+      - name: Interop probe smoke
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          PRISC_INTEROP_REQUIRED: "1"
+          PRISC_DISABLE_TELEMETRY: "1"
+        run: tools/ci/interop-probe.sh
+
+      - name: Upload interop probe results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: interop-probe-${{ matrix.name }}
+          path: probe-out/probe.json
+          if-no-files-found: warn

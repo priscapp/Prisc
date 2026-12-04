@@ -1,0 +1,41 @@
+name: Upload symbols
+
+# Sends build-rust.yml's debug files (the `symbols-<rid>` artifacts: each PDB or dSYM beside its
+# binary) to Sentry. Without them an LTO'd release build reports mangled frames with no file or
+# line. A job of its own because the upload has taken up to ten minutes on a bad day, and nothing
+# waits on it: package.yml goes ahead as soon as the build is done. Skipped rather than failed
+# when the token is absent (forks).
+on:
+  workflow_call:
+    secrets:
+      SENTRY_AUTH_TOKEN:
+        required: false
+
+jobs:
+  upload-symbols:
+    name: sentry
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Lifted to the job so the steps can test the token in an `if:`, where secrets are unavailable
+    # but env is; no SENTRY_ORG because an org token carries the slug itself.
+    env:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+    steps:
+      - name: Download debug files
+        if: env.SENTRY_AUTH_TOKEN != ''
+        uses: actions/download-artifact@v8
+        with:
+          pattern: symbols-*
+          path: symbols
+
+      - name: Upload debug files to Sentry
+        if: env.SENTRY_AUTH_TOKEN != ''
+        run: |
+          # @sentry/cli 4 is a rewrite whose executable is `sentry` (3.x installed `sentry-cli`)
+          npm install -g --ignore-scripts @sentry/cli
+          sentry --version
+          for dir in symbols/symbols-*; do
+            echo "==> ${dir#symbols/symbols-}"
+            sentry debug-files upload "$dir"/*
+          done

@@ -1,0 +1,183 @@
+name: Test video
+
+# Prisc.VideoSDK.Tests is the video editor's suite — the playback engine, the compositor,
+# the render/encode path, the audio clock and the editor model. Tests that need something the
+# runner has not got (FFmpeg, the prisc_ai binary, another platform) skip rather than fail.
+#
+# ci.yml runs this after recorder-windows.yml and recorder-macos.yml, whose payloads it tests
+# against, and also when one of them failed: the FFmpeg-backed tests then skip and the rest of
+# the suite still gates. GPU on WARP (Windows) is checked against tools/warp-baseline.txt.
+#
+# Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
+# repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
+# has a cache of its own, so it saves from any branch.
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The debug jobs keep line tables only: full debuginfo doubled their caches and link times,
+  # and line numbers in a test backtrace are all CI reads. Part of rust-cache's key, so keep it
+  # identical across lint.yml, test-rust.yml, test-csharp.yml and test-video.yml.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test-video:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            rid: win-x64
+            exe: .exe
+          - name: macos
+            os: csr-mac-arm64-sm
+            rid: osx-arm64
+            exe: ""
+    runs-on: ${{ matrix.os }}
+    # The filtered WARP run and the Rust ring harness (Windows) on top of the previous 45.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # nbgv needs full history to compute the version height.
+          fetch-depth: 0
+
+      # SDK 11 is required: the projects target net11.0.
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
+
+      # The interop library is built here (debug, seconds warm) rather than taken from build-rust.yml,
+      # so this job does not wait for the release builds and their Sentry upload. PRISC_INTEROP_PATH
+      # is authoritative and inherited by the Prisc.VideoRender children the render tests spawn;
+      # PRISC_INTEROP_REQUIRED turns a missing or stale library into a failure instead of a skip.
+      # WARP stays off in the main suite: its GPU tests skip without hardware; only the filtered
+      # WARP step below admits the software adapter.
+      - name: Build prisc_interop (debug)
+        run: |
+          cargo build -p prisc_interop
+          lib="$PWD/target/debug/$(. tools/staging/shipped.sh && rid_cdylib ${{ matrix.rid }} prisc_interop)"
+          [ -f "$lib" ] || { echo "::error::$lib was not built"; exit 1; }
+          if [ "$RUNNER_OS" = Windows ]; then lib=$(cygpath -w "$lib"); fi
+          echo "PRISC_INTEROP_PATH=$lib" >> "$GITHUB_ENV"
+          echo "PRISC_INTEROP_REQUIRED=1" >> "$GITHUB_ENV"
+        shell: bash
+
+      # The video editor's suite needs FFmpeg 8.1 natives to run its decode/encode/render tests;
+      # without them ~100 of them skip. Take them from the recorder payload this run built, the
+      # same one a shipped build carries, so what CI exercises is what users get, including
+      # HelperLocator's own resolution of it: this points PRISC_HELPERS_DIR at the directory
+      # holding recorder/, exactly the release layout, rather than PRISC_FFMPEG_PATH at a library
+      # directory, because the layout differs per platform (beside the exe on Windows, Frameworks/
+      # on macOS) and working that out is the thing under test.
+      #
+      # Deliberately non-fatal: if the recorder build failed, the variable stays unset, those
+      # tests skip, and the other ~3300 still run.
+      - name: Download recorder payload
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: recorder-${{ matrix.rid }}
+          path: recorder-artifact
+
+      - name: Recorder payload for the video editor tests
+        run: |
+          zip="recorder-artifact/recorder-${{ matrix.rid }}.zip"
+          if [ -f "$zip" ]; then
+            mkdir -p recorder
+            unzip -q "$zip" -d recorder
+          fi
+          exe="recorder/prisc_recorder${{ matrix.exe }}"
+          if [ -f "$exe" ]; then
+            echo "PRISC_HELPERS_DIR=$(pwd)" >> "$GITHUB_ENV"
+          else
+            echo "::warning::recorder payload unavailable; the FFmpeg-backed tests will skip"
+          fi
+        shell: bash
+
+      - name: "UI gate: video editor tests"
+        run: dotnet test ui/Prisc.VideoSDK.Tests/Prisc.VideoSDK.Tests.csproj -c Release --nologo
+        shell: bash
+
+      # The runner has no GPU, so the D3D12 paths only run on WARP, the software adapter, which
+      # PRISC_GPU_ALLOW_WARP admits for this step alone. Only these filtered tests run on it (never
+      # the whole suite): WARP is slow and lacks features, and NV12 answering E_CAPABILITY there is
+      # a skip with a printed reason, never a pass. Here rather than in test-csharp.yml because the
+      # D3D11EncodeBridge rigs need the FFmpeg payload above, and they would all skip without it.
+      # Test failures do not fail the run itself: the GPU code was never written for a software
+      # adapter, so the set that must pass is the set recorded in tools/warp-baseline.txt, and
+      # check-warp-baseline.sh fails on a test that passed there and no longer does (or a new test
+      # that fails).
+      - name: GPU on WARP (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        env:
+          PRISC_GPU_ALLOW_WARP: "1"
+        run: |
+          if [ -z "${PRISC_HELPERS_DIR:-}" ]; then
+            echo "::warning::no recorder payload, so the D3D11EncodeBridge tests skip; this run cannot record or meet the WARP baseline for them"
+          fi
+          rm -rf warp-results
+          status=0
+          dotnet test ui/Prisc.VideoSDK.Tests/Prisc.VideoSDK.Tests.csproj -c Release --nologo \
+            --filter "FullyQualifiedName~GpuInterop|FullyQualifiedName~ReadbackRing|FullyQualifiedName~D3D11EncodeBridge" \
+            --logger "trx;LogFileName=warp.trx" --results-directory warp-results || status=$?
+          echo "dotnet test exited $status; the baseline check below decides"
+          tools/check-warp-baseline.sh warp-results/warp.trx tools/warp-baseline.txt warp-results/warp-baseline.txt
+        shell: bash
+
+      # warp-baseline.txt in this artifact is this run's outcomes in the baseline format, the file
+      # to copy over tools/warp-baseline.txt when the recorded set changes.
+      - name: Upload WARP results (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: warp-results-${{ matrix.os }}
+          path: warp-results/
+          if-no-files-found: warn
+
+      # New Rust code with no BASE counterpart, so it gates outright: the export-level harness, then
+      # the in-crate ring, NV12 and device unit tests (the timeline lock, the self-check faults and
+      # slot recovery), which skip on a runner unless WARP is admitted. A test that cannot run on
+      # WARP (the NV12 converter needs a D3D11 video device) returns early with a printed reason,
+      # which libtest would hide inside a pass: each one is surfaced here as a skip notice.
+      - name: Rust ring harness on WARP (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        env:
+          PRISC_GPU_ALLOW_WARP: "1"
+        run: |
+          cargo test -p prisc_interop --test ring_harness
+          cargo test -p prisc_interop --lib platform::windows::gpu -- --show-output 2>&1 | tee gpu-unit.log
+          grep -h "^skipping " gpu-unit.log | sort -u | sed 's/^/::notice title=Skipped on WARP::/' || true
+        shell: bash
+
+      # The FFmpeg dylib closure prisc_interop loads ahead of FFmpeg.AutoGen, against the real
+      # payload: the closure test and the Mach-O reader's otool parity over every shipped dylib.
+      # test-rust.yml runs them too, but without a payload, so there they only cover fixtures.
+      - name: FFmpeg closure over the payload (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          if [ -z "${PRISC_HELPERS_DIR:-}" ]; then
+            echo "::warning::no recorder payload, so the FFmpeg closure tests cannot run against it"
+            exit 0
+          fi
+          cargo test -p prisc_interop --test ipc_process preparing_the_payload -- --nocapture 2>&1 | tee closure.log
+          if grep -q "skipping:" closure.log; then
+            echo "::error::the payload closure test skipped although PRISC_HELPERS_DIR is set"
+            exit 1
+          fi
+          cargo test -p prisc_interop --lib platform::macos::dylib
+        shell: bash

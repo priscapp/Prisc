@@ -5,8 +5,11 @@ name: Build rust
 # the in-process interop library (prisc_interop) Prisc.Ui and Prisc.VideoRender
 # load, the prisc_ai inference binary (with its execution-provider dylibs and
 # the VC++ CRT it needs on Windows), and on Windows the shell extension dll and
-# its sparse MSIX. ci.yml calls it once; it runs alongside build-recorder.yml and
-# build-ui.yml, and ci.yml's package job merges the three.
+# its sparse MSIX. ci.yml calls it once; it runs alongside the recorder-*.yml
+# workflows and build-csharp.yml, and package.yml merges their outputs.
+#
+# The debug files go up as `symbols-<rid>` for upload-symbols.yml, which sends them to
+# Sentry in a job of its own, so a slow Sentry upload never holds up the package.
 #
 # Each artifact `rust-<rid>` holds one archive, `rust-<rid>.zip`, whose members
 # sit at the archive root and unpack straight into the package directory. A zip
@@ -19,16 +22,13 @@ on:
         description: The nbgv version ci.yml's version job computed, stamped into the Sentry release name (crates/prisc_telemetry/src/lib.rs) and the MSIX manifest.
         type: string
         required: true
-    secrets:
-      SENTRY_AUTH_TOKEN:
-        required: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build:
-    name: rust (${{ matrix.rid }})
+    name: ${{ matrix.rid }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -54,10 +54,7 @@ jobs:
             os: csr-mac-arm64-sm
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
-    # Lifted to the job so the Sentry step can test the token in an `if:`, where secrets are unavailable but env is; no SENTRY_ORG because an org token carries the slug itself.
     env:
-      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-      SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
       # The Rust build has no nbgv hook, so the version ci.yml computed once is stamped into the
       # Sentry release name (crates/prisc_telemetry/src/lib.rs) and the MSIX manifest.
       PRISC_VERSION: ${{ inputs.version }}
@@ -83,7 +80,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
 
       # One invocation rather than one per crate, so codegen and the LTO links overlap instead of leaving the runner idle.
-      # Explicit packages: the workspace also holds the recorder crates, which build-recorder.yml builds.
+      # Explicit packages: the workspace also holds the recorder crates, which the recorder-*.yml workflows build.
       # The ort crate's build downloads pyke's prebuilt ONNX Runtime for the target and links prisc_ai statically.
       - name: Build rust binaries
         shell: bash
@@ -117,18 +114,27 @@ jobs:
         shell: bash
         run: tools/staging/stage-app.sh verify-isolated ${{ matrix.rid }} "$OUT"
 
-      # Without these an LTO'd release build reports mangled frames with no file or line; skipped rather than failed when the token is absent (forks).
-      # The recorder has no Sentry integration, so it uploads no debug files.
-      - name: Upload debug files to Sentry
-        if: env.SENTRY_AUTH_TOKEN != ''
+      # Each debug file (PDB or dSYM) beside its binary, for upload-symbols.yml. Without them an
+      # LTO'd release build reports mangled frames with no file or line. The recorder has no Sentry
+      # integration, so it has no debug files.
+      - name: Collect debug files
         shell: bash
         run: |
-          # @sentry/cli 4 is a rewrite whose executable is `sentry` (3.x installed `sentry-cli`)
-          npm install -g --ignore-scripts @sentry/cli
-          sentry --version
+          mkdir -p symbols
           tools/staging/stage-app.sh debug-files ${{ matrix.rid }} "$OUT" | while IFS=$'\t' read -r dif bin; do
-            sentry debug-files upload "$dif" "$bin"
+            cp -R "$dif" "$bin" symbols/
           done
+          ls -la symbols
+
+      - name: Upload debug files
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ matrix.rid }}
+          path: symbols/
+          if-no-files-found: error
+          # The package waits on this job, and Sentry compresses again anyway.
+          compression-level: 1
+          retention-days: 1
 
       # stage/ unpacks into the package directory beside Prisc.Ui: the overlay, the scrolling
       # capture driver, the interop library, LICENSE/NOTICE and prisc_ai with its
@@ -179,7 +185,7 @@ jobs:
         if: runner.os == 'macOS'
         run: cd stage && zip -qry "../rust-${{ matrix.rid }}.zip" .
 
-      # Only ci.yml's package job reads this, later in the same run.
+      # Only package.yml reads this, later in the same run.
       - name: Upload stage
         uses: actions/upload-artifact@v7
         with:

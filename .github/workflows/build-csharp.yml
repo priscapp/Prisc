@@ -1,10 +1,10 @@
-name: Build UI
+name: Build C#
 
 # Reusable self-contained publish of Prisc.Ui and Prisc.VideoRender, the .NET half
-# of every package. ci.yml calls it once; it runs alongside build-recorder.yml
-# and build-rust.yml, and ci.yml's package job merges the three.
+# of every package. ci.yml calls it once; it runs alongside the recorder-*.yml
+# workflows and build-rust.yml, and package.yml merges their outputs.
 #
-# Each artifact `ui-<rid>` holds one archive, `ui-<rid>.zip`, whose members sit
+# Each artifact `csharp-<rid>` holds one archive, `csharp-<rid>.zip`, whose members sit
 # at the archive root and become the package directory. A zip rather than the
 # loose tree because upload-artifact does not preserve unix file modes, and the
 # macOS apphosts need theirs.
@@ -13,7 +13,7 @@ on:
 
 jobs:
   build:
-    name: ui (${{ matrix.rid }})
+    name: ${{ matrix.rid }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -88,19 +88,19 @@ jobs:
 
       - name: Archive publish (Windows)
         if: runner.os == 'Windows'
-        run: Compress-Archive -Path publish/* -DestinationPath ui-${{ matrix.rid }}.zip
+        run: Compress-Archive -Path publish/* -DestinationPath csharp-${{ matrix.rid }}.zip
         shell: pwsh
 
       - name: Archive publish (macOS)
         if: runner.os == 'macOS'
-        run: cd publish && zip -qry "../ui-${{ matrix.rid }}.zip" .
+        run: cd publish && zip -qry "../csharp-${{ matrix.rid }}.zip" .
 
-      # Only ci.yml's package job reads this, later in the same run.
+      # Only package.yml reads this, later in the same run.
       - name: Upload publish
         uses: actions/upload-artifact@v7
         with:
-          name: ui-${{ matrix.rid }}
-          path: ui-${{ matrix.rid }}.zip
+          name: csharp-${{ matrix.rid }}
+          path: csharp-${{ matrix.rid }}.zip
           if-no-files-found: error
           # Already a zip; re-deflating it only costs time.
           compression-level: 0

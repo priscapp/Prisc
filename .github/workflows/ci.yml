@@ -1,29 +1,22 @@
 name: CI
 
-# Test + package on every commit.
-# Each package is the published Prisc.Ui app (build-ui.yml) with the Rust binaries
-# beside it (build-rust.yml) and the recorder (prisc_recorder + libobs,
-# build-recorder.yml) in a recorder/ subdirectory, the layout
-# ScreenCaptureService/HelperLocator expects. Every package except osx-x64 (which
-# upstream ONNX Runtime no longer supports) also carries the prisc_ai inference binary
-# (OCR, matting, denoising) with its execution-provider dylibs.
-#
-# The three builds run in parallel and package only merges their outputs, so the app
-# build no longer waits behind the recorder's.
+# Test + package on every commit. This file only wires the workflows together; each one
+# documents its own jobs.
 #
 # Job graph:
-#   version                                    -> artifact `version` (release.yml reads it), output `version`
-#   recorder        build-recorder.yml         -> recorder-<rid>, Windows + macOS; the Linux legs
-#                                              are a check only, nothing consumes them
-#   rust            build-rust.yml             -> rust-<rid>, needs version (stamps it)
-#   ui              build-ui.yml               -> ui-<rid>
-#   lint                                       fmt, clippy, crate boundaries, native-interop check (no needs)
-#   rust-test                                  cargo test of the app crates (no needs)
-#   dotnet-test                                prisc_interop build checks, Interop/Shared/Drawing/Ipc
-#                                              dotnet tests, interop probe (no needs)
-#   test-video      needs recorder             runs even if it fails; the FFmpeg tests then skip;
-#                                              GPU on WARP (Windows) against tools/warp-baseline.txt
-#   package         needs recorder, rust, ui   -> prisc-<rid>
+#   version                                          -> artifact `version` (release.yml reads it)
+#   recorder-windows  recorder-windows.yml           -> recorder-win-<arch>
+#   recorder-macos    recorder-macos.yml             -> recorder-osx-<arch>
+#   recorder-linux    recorder-linux.yml             check only, nothing waits on it
+#   build-rust        build-rust.yml                 -> rust-<rid>, symbols-<rid>; needs version
+#   build-csharp      build-csharp.yml               -> csharp-<rid>
+#   upload-symbols    upload-symbols.yml             needs build-rust; Sentry, nothing waits on it
+#   lint              lint.yml
+#   test-rust         test-rust.yml
+#   test-csharp       test-csharp.yml
+#   test-video        test-video.yml                 needs recorder-windows, recorder-macos, and
+#                                                    runs even if they fail (FFmpeg tests then skip)
+#   package           package.yml                    -> prisc-<rid>; needs the four builds
 
 on:
   push:
@@ -34,12 +27,6 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  # The debug jobs keep line tables only: full debuginfo doubled their caches and link times,
-  # and line numbers in a test backtrace are all CI reads.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   # release.yml downloads this from a completed run and trusts it as that run's version.
@@ -73,501 +60,44 @@ jobs:
           path: version.txt
           if-no-files-found: error
 
-  # The recorder stack (libobs via CMake, 20-40 min cold) builds in these two calls, the
-  # only jobs that check out the obs-studio submodule.
-  recorder:
-    uses: ./.github/workflows/build-recorder.yml
+  recorder-windows:
+    uses: ./.github/workflows/recorder-windows.yml
 
-  rust:
+  recorder-macos:
+    uses: ./.github/workflows/recorder-macos.yml
+
+  recorder-linux:
+    uses: ./.github/workflows/recorder-linux.yml
+
+  build-rust:
     needs: version
     uses: ./.github/workflows/build-rust.yml
     with:
       version: ${{ needs.version.outputs.version }}
+
+  build-csharp:
+    uses: ./.github/workflows/build-csharp.yml
+
+  upload-symbols:
+    needs: build-rust
+    uses: ./.github/workflows/upload-symbols.yml
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
-  ui:
-    uses: ./.github/workflows/build-ui.yml
-
-  # The Rust gate is three jobs per OS that run side by side: lint (fmt, clippy, the crate
-  # boundaries), rust-test (cargo test) and dotnet-test (the interop library build checks, the
-  # dotnet suites and the probe). Checks whose result does not depend on the OS run on Windows only.
-  # The self-hosted macOS pool runs each job in its own VM with a desktop session, so the tests
-  # that need one (hooks, windows) run there as they do on Windows.
-  #
-  # Every rust-cache in CI saves from master only on the GitHub-hosted runners, which share the
-  # repo's 10 GB Actions cache (branch runs restore master's entries); the self-hosted macOS pool
-  # has a cache of its own, so it saves from any branch.
   lint:
-    name: lint (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: windows, os: windows-latest }
-          - { name: macos, os: csr-mac-arm64-sm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+    uses: ./.github/workflows/lint.yml
 
-      # C# reaches natives only through ui/Prisc.Interop (generated from crates/prisc_interop);
-      # every other site is a line in tools/native-interop-allowlist. Cheap, so it runs first.
-      - name: Native interop check
-        if: runner.os == 'Windows'
-        run: tools/check-native-interop.sh
+  test-rust:
+    uses: ./.github/workflows/test-rust.yml
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: ${{ runner.os == 'Windows' && 'x86_64-unknown-linux-gnu' || '' }}
+  test-csharp:
+    uses: ./.github/workflows/test-csharp.yml
 
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
-
-      # Covers the whole workspace; the imported recorder crates opt out of formatting through
-      # their own rustfmt.toml.
-      - name: Format
-        if: runner.os == 'Windows'
-        run: cargo fmt --check
-
-      # App crates only. The recorder crates build libobs from their build scripts, so they
-      # are built and tested in build-recorder.yml (their clippy is not gated yet).
-      # One call per crate, never several -p together: that would unify dependency features
-      # across them, so a crate that only compiles because a sibling enables a feature would pass.
-      - name: Clippy
-        run: |
-          cargo clippy -p prisc_ipc --all-targets -- -D warnings
-          cargo clippy -p prisc_shared --all-targets -- -D warnings
-          cargo clippy -p prisc_desktop --all-targets -- -D warnings
-          cargo clippy -p prisc_telemetry --all-targets -- -D warnings
-          cargo clippy -p prisc_hotkeys --all-targets -- -D warnings
-          # prisc_capture has always been gated without --all-targets; widening that is a change of its own.
-          cargo clippy -p prisc_capture -- -D warnings
-          cargo clippy -p prisc_scroll_driver --all-targets -- -D warnings
-          cargo clippy -p prisc_ai --all-targets -- -D warnings
-          cargo clippy -p prisc_platform --all-targets -- -D warnings
-          cargo clippy -p prisc_interop --all-targets -- -D warnings
-          cargo clippy -p prisc_codegen --all-targets -- -D warnings
-
-      # The shell extension is a Windows COM dll and an empty crate elsewhere.
-      - name: Clippy (shell extension)
-        if: runner.os == 'Windows'
-        run: cargo clippy -p prisc_shell_ext -- -D warnings
-
-      # The in-process library and the code generator must never link Sentry (prisc_interop only),
-      # prisc_ai or anything from the recorder stack: those run as their own processes. The cheap
-      # early signal; build-rust.yml checks the shipped artifact itself.
-      - name: Crate boundaries
-        if: runner.os == 'Windows'
-        run: |
-          separate='prisc_recorder|prisc_share_region|prisc_obs[a-z0-9_]*|prisc_vid2gif|prisc_ffmpeg_sys|prisc_build_support|prisc_ai'
-          # Captured first: inside an `if` condition a failing cargo tree would just read as "no match".
-          interop_tree=$(cargo tree -p prisc_interop -e normal --target all --prefix none)
-          codegen_tree=$(cargo tree -p prisc_codegen -e normal --target all --prefix none)
-          if grep -wE "sentry|$separate" <<<"$interop_tree"; then
-            echo "::error::prisc_interop depends on Sentry, prisc_ai or a recorder-stack crate (listed above)"
-            exit 1
-          fi
-          if grep -wE "$separate" <<<"$codegen_tree"; then
-            echo "::error::prisc_codegen depends on prisc_ai or a recorder-stack crate (listed above)"
-            exit 1
-          fi
-
-      # prisc_hotkeys has no Linux backend yet, but Key/Gesture still build there, and CI has
-      # no Linux app leg. prisc_platform and prisc_interop prove every unsupported arm compiles;
-      # prisc_shared and prisc_desktop are what the Linux recorder stack depends on
-      # unconditionally. Plain Rust on Linux, so clippy needs no linker. One call per crate.
-      - name: Linux cross-check
-        if: runner.os == 'Windows'
-        run: |
-          cargo clippy -p prisc_hotkeys --target x86_64-unknown-linux-gnu -- -D warnings
-          cargo clippy -p prisc_platform --target x86_64-unknown-linux-gnu -- -D warnings
-          cargo clippy -p prisc_interop --target x86_64-unknown-linux-gnu -- -D warnings
-          cargo clippy -p prisc_shared --target x86_64-unknown-linux-gnu -- -D warnings
-          cargo clippy -p prisc_desktop --target x86_64-unknown-linux-gnu -- -D warnings
-
-  rust-test:
-    name: rust-test (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: windows, os: windows-latest }
-          - { name: macos, os: csr-mac-arm64-sm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
-
-      # One call per crate, for the reason given at lint's Clippy step.
-      - name: Tests
-        run: |
-          cargo test -p prisc_ipc
-          cargo test -p prisc_shared
-          cargo test -p prisc_desktop
-          cargo test -p prisc_telemetry
-          cargo test -p prisc_capture
-          cargo test -p prisc_scroll_driver
-          cargo test -p prisc_ai
-          cargo test -p prisc_platform
-          # Fails on a stale, missing or orphaned generated file and on any prisc_interop crate rule.
-          cargo test -p prisc_codegen
-          # Real hooks and windows, so these need a desktop session. prisc_interop includes the
-          # harness = false main_thread_* targets, which run on the real main thread on macOS.
-          cargo test -p prisc_hotkeys
-          cargo test -p prisc_interop
-
-      - name: Tests (shell extension)
-        if: runner.os == 'Windows'
-        run: cargo test -p prisc_shell_ext
-
-  dotnet-test:
-    name: dotnet-test (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: windows, os: windows-latest }
-          - { name: macos, os: csr-mac-arm64-sm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # nbgv needs full history to compute the version height.
-          fetch-depth: 0
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
-
-      # SDK 11 is required: the projects target net11.0.
-      - name: Install .NET SDK
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-
-      # The library the dotnet tests load: the loader finds target/debug by walking up from the
-      # test binaries. Fails on cargo's "`default-features` is ignored for X" warning (a dependency
-      # line silently enabling more than it asks for; cargo wraps the key in backticks) and on
-      # ld64's "duplicate symbol" warning (a dependency's #[no_mangle] colliding with an export;
-      # ld64 keeps one and only warns). On macOS it also fails on any exported symbol other than
-      # _prisc_* (an #[export_name] static, such as objc2's define_class! emits), the same check
-      # stage-app.sh makes on the release artifact, so it shows up here first.
-      - name: Build prisc_interop (debug)
-        run: |
-          cargo build -p prisc_interop 2>&1 | tee "$RUNNER_TEMP/interop-build.log"
-          if grep -E ".?default-features.? is ignored|duplicate symbol" "$RUNNER_TEMP/interop-build.log"; then
-            echo "::error::the prisc_interop build printed a default-features or duplicate symbol warning"
-            exit 1
-          fi
-          if [ "$RUNNER_OS" = macOS ]; then
-            foreign=$(nm -gU target/debug/libprisc_interop.dylib | awk 'NF { print $NF }' | grep -v '^_prisc_' || true)
-            if [ -n "$foreign" ]; then
-              echo "::error::libprisc_interop.dylib exports symbols other than _prisc_*: $(echo "$foreign" | tr '\n' ' ')"
-              exit 1
-            fi
-          fi
-
-      # Prisc.VideoSDK.Tests runs in test-video, which waits for this run's recorder payload.
-      # PRISC_INTEROP_REQUIRED turns a missing or stale library into a failure instead of a skip.
-      - name: dotnet tests
-        env:
-          PRISC_INTEROP_REQUIRED: "1"
-        run: |
-          dotnet test ui/Prisc.Interop.Tests/Prisc.Interop.Tests.csproj -c Release --nologo
-          dotnet test ui/Prisc.Shared.Tests/Prisc.Shared.Tests.csproj -c Release --nologo
-          dotnet test ui/Prisc.Drawing.Tests/Prisc.Drawing.Tests.csproj -c Release --nologo
-          dotnet test ui/Prisc.Ipc.Tests/Prisc.Ipc.Tests.csproj -c Release --nologo
-          dotnet test ui/Prisc.Ui.Tests/Prisc.Ui.Tests.csproj -c Release --nologo
-
-      # tools/ci/interop-probe.sh: every C# facade and wrapper once in the real app. Runs even when
-      # an earlier test step failed, so every run yields the probe JSON.
-      - name: Interop probe smoke
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        env:
-          PRISC_INTEROP_REQUIRED: "1"
-          PRISC_DISABLE_TELEMETRY: "1"
-        run: tools/ci/interop-probe.sh
-
-      - name: Upload interop probe results
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: interop-probe-${{ matrix.name }}
-          path: probe-out/probe.json
-          if-no-files-found: warn
-
-  # Prisc.VideoSDK.Tests is the video editor's suite — the playback engine, the compositor,
-  # the render/encode path, the audio clock and the editor model. Tests that need something the
-  # runner has not got (FFmpeg, the prisc_ai binary, another platform) skip rather than fail.
   test-video:
-    name: test-video (${{ matrix.name }})
-    needs: [recorder]
-    # Also runs when a recorder build failed: the FFmpeg-backed tests then skip (see below)
-    # and the rest of the suite still gates.
+    needs: [recorder-windows, recorder-macos]
     if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: windows
-            os: windows-latest
-            rid: win-x64
-            exe: .exe
-          - name: macos
-            os: csr-mac-arm64-sm
-            rid: osx-arm64
-            exe: ""
-    runs-on: ${{ matrix.os }}
-    # The filtered WARP run and the Rust ring harness (Windows) on top of the previous 45.
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # nbgv needs full history to compute the version height.
-          fetch-depth: 0
+    uses: ./.github/workflows/test-video.yml
 
-      # SDK 11 is required: the projects target net11.0.
-      - name: Install .NET SDK
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/master' || runner.os == 'macOS' }}
-
-      # The interop library is built here (debug, seconds warm) rather than taken from the rust job,
-      # so this job does not wait for the release builds and their Sentry upload. PRISC_INTEROP_PATH
-      # is authoritative and inherited by the Prisc.VideoRender children the render tests spawn;
-      # PRISC_INTEROP_REQUIRED turns a missing or stale library into a failure instead of a skip.
-      # WARP stays off in the main suite: its GPU tests skip without hardware; only the filtered
-      # WARP step below admits the software adapter.
-      - name: Build prisc_interop (debug)
-        run: |
-          cargo build -p prisc_interop
-          lib="$PWD/target/debug/$(. tools/staging/shipped.sh && rid_cdylib ${{ matrix.rid }} prisc_interop)"
-          [ -f "$lib" ] || { echo "::error::$lib was not built"; exit 1; }
-          if [ "$RUNNER_OS" = Windows ]; then lib=$(cygpath -w "$lib"); fi
-          echo "PRISC_INTEROP_PATH=$lib" >> "$GITHUB_ENV"
-          echo "PRISC_INTEROP_REQUIRED=1" >> "$GITHUB_ENV"
-        shell: bash
-
-      # The video editor's suite needs FFmpeg 8.1 natives to run its decode/encode/render tests;
-      # without them ~100 of them skip. Take them from the recorder payload this run built, the
-      # same one a shipped build carries, so what CI exercises is what users get, including
-      # HelperLocator's own resolution of it: this points PRISC_HELPERS_DIR at the directory
-      # holding recorder/, exactly the release layout, rather than PRISC_FFMPEG_PATH at a library
-      # directory, because the layout differs per platform (beside the exe on Windows, Frameworks/
-      # on macOS) and working that out is the thing under test.
-      #
-      # Deliberately non-fatal: if the recorder build failed, the variable stays unset, those
-      # tests skip, and the other ~3300 still run.
-      - name: Download recorder payload
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: recorder-${{ matrix.rid }}
-          path: recorder-artifact
-
-      - name: Recorder payload for the video editor tests
-        run: |
-          zip="recorder-artifact/recorder-${{ matrix.rid }}.zip"
-          if [ -f "$zip" ]; then
-            mkdir -p recorder
-            unzip -q "$zip" -d recorder
-          fi
-          exe="recorder/prisc_recorder${{ matrix.exe }}"
-          if [ -f "$exe" ]; then
-            echo "PRISC_HELPERS_DIR=$(pwd)" >> "$GITHUB_ENV"
-          else
-            echo "::warning::recorder payload unavailable; the FFmpeg-backed tests will skip"
-          fi
-        shell: bash
-
-      - name: "UI gate: video editor tests"
-        run: dotnet test ui/Prisc.VideoSDK.Tests/Prisc.VideoSDK.Tests.csproj -c Release --nologo
-        shell: bash
-
-      # The runner has no GPU, so the D3D12 paths only run on WARP, the software adapter, which
-      # PRISC_GPU_ALLOW_WARP admits for this step alone. Only these filtered tests run on it (never
-      # the whole suite): WARP is slow and lacks features, and NV12 answering E_CAPABILITY there is
-      # a skip with a printed reason, never a pass. Here rather than in the test job because the
-      # D3D11EncodeBridge rigs need the FFmpeg payload above, and they would all skip without it.
-      # Test failures do not fail the run itself: the GPU code was never written for a software
-      # adapter, so the set that must pass is the set recorded in tools/warp-baseline.txt, and
-      # check-warp-baseline.sh fails on a test that passed there and no longer does (or a new test
-      # that fails).
-      - name: GPU on WARP (Windows)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        env:
-          PRISC_GPU_ALLOW_WARP: "1"
-        run: |
-          if [ -z "${PRISC_HELPERS_DIR:-}" ]; then
-            echo "::warning::no recorder payload, so the D3D11EncodeBridge tests skip; this run cannot record or meet the WARP baseline for them"
-          fi
-          rm -rf warp-results
-          status=0
-          dotnet test ui/Prisc.VideoSDK.Tests/Prisc.VideoSDK.Tests.csproj -c Release --nologo \
-            --filter "FullyQualifiedName~GpuInterop|FullyQualifiedName~ReadbackRing|FullyQualifiedName~D3D11EncodeBridge" \
-            --logger "trx;LogFileName=warp.trx" --results-directory warp-results || status=$?
-          echo "dotnet test exited $status; the baseline check below decides"
-          tools/check-warp-baseline.sh warp-results/warp.trx tools/warp-baseline.txt warp-results/warp-baseline.txt
-        shell: bash
-
-      # warp-baseline.txt in this artifact is this run's outcomes in the baseline format, the file
-      # to copy over tools/warp-baseline.txt when the recorded set changes.
-      - name: Upload WARP results (Windows)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: warp-results-${{ matrix.os }}
-          path: warp-results/
-          if-no-files-found: warn
-
-      # New Rust code with no BASE counterpart, so it gates outright: the export-level harness, then
-      # the in-crate ring, NV12 and device unit tests (the timeline lock, the self-check faults and
-      # slot recovery), which skip on a runner unless WARP is admitted. A test that cannot run on
-      # WARP (the NV12 converter needs a D3D11 video device) returns early with a printed reason,
-      # which libtest would hide inside a pass: each one is surfaced here as a skip notice.
-      - name: Rust ring harness on WARP (Windows)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        env:
-          PRISC_GPU_ALLOW_WARP: "1"
-        run: |
-          cargo test -p prisc_interop --test ring_harness
-          cargo test -p prisc_interop --lib platform::windows::gpu -- --show-output 2>&1 | tee gpu-unit.log
-          grep -h "^skipping " gpu-unit.log | sort -u | sed 's/^/::notice title=Skipped on WARP::/' || true
-        shell: bash
-
-      # The FFmpeg dylib closure prisc_interop loads ahead of FFmpeg.AutoGen, against the real
-      # payload: the closure test and the Mach-O reader's otool parity over every shipped dylib.
-      # rust-test runs them too, but without a payload, so there they only cover fixtures.
-      - name: FFmpeg closure over the payload (macOS)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: |
-          if [ -z "${PRISC_HELPERS_DIR:-}" ]; then
-            echo "::warning::no recorder payload, so the FFmpeg closure tests cannot run against it"
-            exit 0
-          fi
-          cargo test -p prisc_interop --test ipc_process preparing_the_payload -- --nocapture 2>&1 | tee closure.log
-          if grep -q "skipping:" closure.log; then
-            echo "::error::the payload closure test skipped although PRISC_HELPERS_DIR is set"
-            exit 1
-          fi
-          cargo test -p prisc_interop --lib platform::macos::dylib
-        shell: bash
-
-  # Merges the three builds for one rid: the UI publish is the package directory, the Rust
-  # binaries go beside Prisc.Ui, and the recorder goes in recorder/. Pure file shuffling, so it
-  # runs on Linux for every rid; Info-ZIP's unzip and zip there keep the macOS execute bits
-  # and the recorder's framework symlinks, as they did on the macOS runner.
   package:
-    name: package (${{ matrix.rid }})
-    needs: [recorder, rust, ui]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        rid: [win-x64, win-arm64, osx-x64, osx-arm64]
-    steps:
-      - name: Download UI publish
-        uses: actions/download-artifact@v8
-        with:
-          name: ui-${{ matrix.rid }}
-          path: artifacts
-
-      - name: Download rust binaries
-        uses: actions/download-artifact@v8
-        with:
-          name: rust-${{ matrix.rid }}
-          path: artifacts
-
-      - name: Download recorder
-        uses: actions/download-artifact@v8
-        with:
-          name: recorder-${{ matrix.rid }}
-          path: artifacts
-
-      # Each archive holds its members at the root. The Rust stage goes in after the UI
-      # publish and wins any collision (-o), as its copy steps did when this was one job.
-      - name: Assemble package
-        run: |
-          unzip -q "artifacts/ui-${{ matrix.rid }}.zip" -d publish
-          unzip -qo "artifacts/rust-${{ matrix.rid }}.zip" -d publish
-          unzip -q "artifacts/recorder-${{ matrix.rid }}.zip" -d publish/recorder
-
-      # Checked against tools/staging/shipped.sh, the list the three builds staged from, so a
-      # binary that fell out of one of them fails here rather than in a release.
-      - name: Checkout (staging scripts)
-        uses: actions/checkout@v7
-        with:
-          path: src
-          sparse-checkout: tools/staging
-
-      - name: Verify package contents
-        run: src/tools/staging/verify-package.sh "${{ matrix.rid }}" publish
-
-      # upload-artifact does not preserve unix file modes, but a zip does. The checks make sure
-      # the hop through this Linux runner kept the apphost's execute bit and the recorder's
-      # framework symlinks.
-      - name: Zip package (macOS)
-        if: startsWith(matrix.rid, 'osx-')
-        run: |
-          set -euo pipefail
-          zip="prisc-${{ matrix.rid }}.zip"
-          (cd publish && zip -qry "../$zip" .)
-          zipinfo "$zip" | grep -E ' Prisc\.Ui$' | grep -q '^-rwx' || { echo "::error::package lost the execute bit"; exit 1; }
-          [ "$(zipinfo "$zip" | grep -c '^l')" -gt 0 ] || { echo "::error::package lost the recorder's symlinks"; exit 1; }
-
-      - name: Upload package (macOS)
-        if: startsWith(matrix.rid, 'osx-')
-        uses: actions/upload-artifact@v7
-        with:
-          name: prisc-${{ matrix.rid }}
-          path: prisc-${{ matrix.rid }}.zip
-          if-no-files-found: error
-
-      - name: Upload package (Windows)
-        if: startsWith(matrix.rid, 'win-')
-        uses: actions/upload-artifact@v7
-        with:
-          name: prisc-${{ matrix.rid }}
-          path: publish/
-          if-no-files-found: error
+    needs: [recorder-windows, recorder-macos, build-rust, build-csharp]
+    uses: ./.github/workflows/package.yml
