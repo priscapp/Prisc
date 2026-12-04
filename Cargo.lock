@@ -3833,6 +3833,7 @@ dependencies = [
  "syn 3.0.10",
  "windows",
  "windows-core",
+ "windows-future",
 ]
 
 [[package]]

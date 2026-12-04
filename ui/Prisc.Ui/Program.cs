@@ -117,8 +117,8 @@ namespace Prisc
                         ShellExtFlags.Sync(settings);
                         SparsePackageManager.Sync(true);
 
-                        // last: it spawns PowerShell, and the hook is killed after 15s, which must
-                        // never cost the registrations above. Startup retries whatever it misses.
+                        // last: it can wait on the deployment service, and the hook is killed after
+                        // 15s, which must never cost the registrations above. Startup retries whatever it misses.
                         LegacyClowdShellCleanup.RunPackageCleanup();
                     })
                     // the settings file outlives an uninstall, so all registrations have to be torn

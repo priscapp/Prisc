@@ -29,6 +29,7 @@ pub mod window;
 
 // IPC child and process (4.4)
 pub mod ipc;
+pub mod package;
 pub mod process;
 
 // macOS app integration and permissions (4.5)
