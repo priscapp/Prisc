@@ -160,6 +160,11 @@ namespace Prisc
             // single-instance enforcement (MutexArgsForwarder) and argument forwarding happens
             // in App.OnFrameworkInitializationCompleted (NiceDialog needs the Avalonia platform
             // initialized for the unresponsive-instance error paths).
+            // macOS: Avalonia's render timer is a CVDisplayLink over the active displays, which
+            // cannot be created while there are none (CLOWD-K) — so wait for one first.
+            if (OperatingSystem.IsMacOS())
+                MacDisplayStartup.WaitForActiveDisplay();
+
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
 
