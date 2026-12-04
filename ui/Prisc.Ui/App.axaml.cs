@@ -118,14 +118,17 @@ namespace Prisc
         /// Keeps the shell extension (the Win11 sparse package) registered: it is part of an
         /// installed Prisc, not a setting. It carries the "Upload with Prisc" and "Edit with Prisc"
         /// verbs and the Open With associations, and its version tracks the app's, so this
-        /// re-registers it whenever the registered one is missing or older. Shells out to
-        /// PowerShell (seconds, not milliseconds), so it always runs off the UI thread; a no-op in
-        /// a dev or portable build (<see cref="SparsePackageManager.IsSupported"/>).
+        /// re-registers it whenever the registered one is missing or older. A registration waits on
+        /// the deployment service (seconds, not milliseconds), so it always runs off the UI thread;
+        /// a no-op in a dev or portable build (<see cref="SparsePackageManager.IsSupported"/>).
+        /// <paramref name="userInitiated"/>: the user changed one of the extension's settings, so
+        /// a registration this app version already failed is tried again (startup gives up on it,
+        /// see <see cref="SparsePackageManager.Sync"/>), and its error reaches the settings page.
         /// </summary>
-        private static void SyncShellExtension()
+        private static void SyncShellExtension(bool userInitiated = false)
         {
             SyncShellExtFlags();
-            _ = Task.Run(() => SparsePackageManager.Sync(true));
+            _ = Task.Run(() => SparsePackageManager.Sync(true, userInitiated));
         }
 
         /// <summary>Which verbs the shell extension shows (<see cref="ShellExtFlags"/>): "Upload
@@ -243,7 +246,8 @@ namespace Prisc
                 CaptureExclusion.Install();
 
                 // the pre-rename app's login item, verbs and shell extension are replaced by ours
-                // below; the package removal spawns PowerShell, so it runs in the background.
+                // below; the package removal waits on the deployment service, so it runs in the
+                // background.
                 LegacyClowdShellCleanup.RunRegistryCleanup();
                 LegacyClowdShellCleanup.RunMacCleanup();
                 _ = Task.Run(LegacyClowdShellCleanup.RunPackageCleanup);
@@ -269,7 +273,7 @@ namespace Prisc
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterAutoStart))
                         AutoStartManager.TrySetEnabled(SettingsRoot.Current.General.RegisterAutoStart);
                     else if (e.PropertyName == nameof(SettingsGeneral.RegisterExplorerContextMenu))
-                        SyncShellExtFlags();
+                        SyncShellExtension(userInitiated: true);
                 };
 
                 // ...and turning uploads off has to take the upload verb out of Explorer with the
@@ -286,7 +290,7 @@ namespace Prisc
                 SettingsRoot.Current.Editor.PropertyChanged += (s, e) =>
                 {
                     if (e.PropertyName == nameof(SettingsEditor.RegisterExplorerEditVerb))
-                        SyncShellExtFlags();
+                        SyncShellExtension(userInitiated: true);
                 };
 
                 SetupTrayIcon();

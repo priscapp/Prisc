@@ -26,6 +26,11 @@ namespace Prisc.Interop
         ///  The most codes one `prisc_keyboard_keys_down` call answers: one bit each in a u64.
         /// </summary>
         internal const nuint PRISC_KEYBOARD_MAX_CODES = 64;
+        /// <summary>
+        ///  `HRESULT_FROM_WIN32(ERROR_TIMEOUT)`: the code a deployment answers when it did not finish
+        ///  within its timeout and was cancelled. The host compares `prisc_last_error_code` against it.
+        /// </summary>
+        internal const uint PRISC_PACKAGE_TIMEOUT_HRESULT = 2147943860;
 
 
 
@@ -824,6 +829,58 @@ namespace Prisc.Interop
         /// </summary>
         [DllImport(__DllName, EntryPoint = "prisc_log_set_callback", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int prisc_log_set_callback(delegate* unmanaged[Cdecl]<int, byte*, nuint, void*, void> callback, void* user);
+
+        /// <summary>
+        ///  Windows: the version (`major.minor.build.revision`) of the current user's package with the
+        ///  UTF-8 identity name `name` (case-insensitive), the highest when several are registered, as a
+        ///  mode 1 string in `out_version` (free with `prisc_string_free`); the empty string with
+        ///  `PRISC_S_NONE` when there is none.
+        ///
+        ///  Status: `PRISC_OK`; `PRISC_S_NONE` when the package is not registered for this user;
+        ///  `PRISC_E_INVALID_ARG` for a null output, a null name with a length, an empty name or bytes that
+        ///  are not UTF-8; `PRISC_E_OS` with the HRESULT when the package list could not be read;
+        ///  `PRISC_E_UNSUPPORTED` off Windows.
+        ///
+        ///  Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_package_registered_version_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_package_registered_version_windows(byte* name, nuint name_len, PriscString* out_version);
+
+        /// <summary>
+        ///  Windows: registers the package at the UTF-8 absolute path `msix_path` for the current user,
+        ///  with its content at the absolute directory `external_location` (`AddPackageByUriAsync` with
+        ///  `AddPackageOptions.ExternalLocationUri`, what `Add-AppxPackage -ExternalLocation` does), and
+        ///  waits for the deployment to finish. `force_app_shutdown` (0 or 1) shuts down processes using the
+        ///  package (`-ForceApplicationShutdown`); `force_update_from_any_version` lets the version move
+        ///  down as well as up (`-ForceUpdateFromAnyVersion`). A deployment still running after
+        ///  `timeout_ms` is cancelled.
+        ///
+        ///  Status: `PRISC_OK` (registered); `PRISC_E_INVALID_ARG` for a null pointer with a length, an
+        ///  empty or relative path, a NUL in either path, bytes that are not UTF-8 or a zero timeout;
+        ///  `PRISC_E_OS` with the deployment HRESULT and the service's error text when the deployment
+        ///  failed, or `PRISC_PACKAGE_TIMEOUT_HRESULT` when it timed out; `PRISC_E_UNSUPPORTED` off Windows.
+        ///
+        ///  Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_package_add_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_package_add_windows(byte* msix_path, nuint msix_path_len, byte* external_location, nuint external_location_len, byte force_app_shutdown, byte force_update_from_any_version, uint timeout_ms);
+
+        /// <summary>
+        ///  Windows: removes every package of the current user with the UTF-8 identity name `name`
+        ///  (case-insensitive), what `Get-AppxPackage -Name &lt;name&gt; | Remove-AppxPackage` does, waiting for
+        ///  each removal; all of them share the one `timeout_ms`, after which the running removal is
+        ///  cancelled. `*out_removed` is how many were removed (written only on success): 0 when the user
+        ///  had none, which is success.
+        ///
+        ///  Status: `PRISC_OK`; `PRISC_E_INVALID_ARG` for a null output, a null name with a length, an empty
+        ///  name, bytes that are not UTF-8 or a zero timeout; `PRISC_E_OS` with the deployment HRESULT and
+        ///  the service's error text when a removal failed, or `PRISC_PACKAGE_TIMEOUT_HRESULT` when it timed
+        ///  out (the packages removed before it stay removed); `PRISC_E_UNSUPPORTED` off Windows.
+        ///
+        ///  Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_package_remove_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_package_remove_windows(byte* name, nuint name_len, uint timeout_ms, uint* out_removed);
 
         /// <summary>
         ///  The current state of a permission (a `PriscPermissionKind`), written to `out_state` as a
