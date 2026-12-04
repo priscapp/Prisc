@@ -190,7 +190,10 @@ namespace Prisc.UI
         }
 
         /// <summary>Starts the recording; resolves on <c>started_recording</c>, i.e. when frames are
-        /// actually flowing. Throws <see cref="TimeoutException"/> after 10 s.</summary>
+        /// actually flowing. Throws <see cref="TimeoutException"/> after 10 s. Like every
+        /// acknowledged command here it queues behind one still awaiting its reply (a configure
+        /// from a settings change, typically) rather than failing — see
+        /// <see cref="HelperClient{TEvent, TCommand}.SendAndWaitAsync"/>.</summary>
         public async Task StartAsync()
         {
             var reply = await WaitForReplyAsync(new RecorderCommand.Start(),

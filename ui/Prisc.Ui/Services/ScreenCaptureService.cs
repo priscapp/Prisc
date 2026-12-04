@@ -36,6 +36,10 @@ namespace Prisc.UI
         // one capture process at a time, across all page instances.
         private static int _captureActive;
 
+        /// <summary>How long an unexplained capturer death waits for a session end to explain it
+        /// before it is reported and shown (see <see cref="SessionEnd.WaitAsync"/>).</summary>
+        private static readonly TimeSpan SessionEndSettle = TimeSpan.FromSeconds(2);
+
         /// <summary>True while a capture overlay is on screen — a hard block on applying a
         /// background update (IdleMonitor). Covers both lifetimes: one-shot captures tracked
         /// here, and the standby capturer's overlay tracked by its supervisor.</summary>
@@ -124,7 +128,9 @@ namespace Prisc.UI
                 {
                     // exited before hello: the same mapping as a run that ended without a terminal
                     outcome = new HelperOutcome<Prisc.Ipc.CaptureEvent>(null, ex.ExitCode,
-                        ex.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed ? ex.Failure : HelperFailure.Crashed,
+                        ex.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed or HelperFailure.SessionEnded
+                            ? ex.Failure
+                            : HelperFailure.Crashed,
                         ex.Data[SentryConfig.ProcessLogKey] as string ?? ex.Message);
                 }
 
@@ -141,6 +147,14 @@ namespace Prisc.UI
                     var captureLog = TryReadCaptureLog(sessionDir);
                     CaptureSessionDispatcher.DeleteSessionDir(sessionDir);
 
+                    // Logoff and shutdown kill an open overlay like anything else: no report, and
+                    // no dialog on the way out. Windows often kills it a moment before telling us.
+                    if (SessionEnd.Explains(outcome.Failure) || await SessionEnd.WaitAsync(SessionEndSettle))
+                    {
+                        Debug.WriteLine($"Capture process ended with the session: {outcome.Describe()}");
+                        return;
+                    }
+
                     // permission revoked between our preflight and the capturer's own check, or the
                     // capturer's TCC verdict differs from ours: either way it is not a crash.
                     if (outcome.Failure == HelperFailure.NoScreenPermission
@@ -155,24 +169,33 @@ namespace Prisc.UI
                     // without running Rust code: a native fault in a GPU driver, an abort out of
                     // an FFI frame, or a kill. Its exit and log are all that survives those, so
                     // report from this side. Keep the message free of the exit code so Sentry
-                    // groups every capturer death into one issue; the specifics ride along in Data.
+                    // groups every capturer death into one issue; the specifics go in tags.
                     var crash = new InvalidOperationException("Capture process exited unexpectedly");
-                    crash.Data["exit_code"] = outcome.ExitCode;
-                    crash.Data["failure"] = outcome.Failure.ToString();
-                    crash.Data["error_code"] = outcome.Error?.Code;
                     // Both logs in full, as the process-log.txt attachment. A death of that kind
                     // writes nothing to stderr, and the session log is the only place the adapter
                     // it selected is named; truncating either to fit inline in Data is what leaves
                     // these reports unactionable.
                     SentryConfig.AttachProcessLog(crash, ("error", outcome.Error?.Message),
                         ("stderr", outcome.StderrTail), ("capture.log", captureLog));
-                    SentryConfig.CaptureHandled(crash, "capture.process-crash");
+                    SentryConfig.CaptureHandled(crash, "capture.process-crash", SentryConfig.HelperOutcomeTags(outcome));
 
                     await NiceDialog.ShowNoticeAsync(null, NiceDialogIcon.Error,
                         $"The screen capture tool exited unexpectedly ({outcome.Describe()})." +
                         $"\n\n{SummarizeDiagnostics(outcome.Error?.Message ?? outcome.StderrTail, captureLog)}",
                         "Screen capture failed");
                     return;
+                }
+
+                // `done` arrived, so the capture worked and is the user's, whatever the exit code
+                // says. A nonzero one is the process dying on its way out (the capturer exits raw
+                // right after `done`, so what is left to fail is little more than the telemetry
+                // flush): still worth knowing about, but not worth an error dialog.
+                if (outcome.ExitCode is int exitCode && exitCode != HelperExit.Ok && !SessionEnd.IsUnderway)
+                {
+                    Debug.WriteLine($"Capture process crashed after finishing: {outcome.Describe()}");
+                    var late = new InvalidOperationException("Capture process crashed after finishing");
+                    SentryConfig.AttachProcessLog(late, ("stderr", outcome.StderrTail), ("capture.log", TryReadCaptureLog(sessionDir)));
+                    SentryConfig.CaptureHandled(late, "capture.process-crash-after-done", SentryConfig.HelperOutcomeTags(outcome));
                 }
 
                 await DispatchCaptureResultAsync(CaptureSessionDispatcher.ProcessFinishedSession(sessionDir));
