@@ -118,7 +118,7 @@ fn package_manager() -> Result<PackageManager> {
 fn find_packages(name: &str) -> Result<Vec<windows::ApplicationModel::Package>> {
     let packages = package_manager()?
         .FindPackagesByUserSecurityIdWithPackageTypes(&HSTRING::new(), PackageTypes::Main)
-        .map_err(|e| os_error(&e, "PackageManager.FindPackagesForUserWithPackageTypes"))?;
+        .map_err(|e| os_error(&e, "PackageManager.FindPackagesByUserSecurityIdWithPackageTypes"))?;
     let mut matching = Vec::new();
     for package in packages {
         let id_name = package
