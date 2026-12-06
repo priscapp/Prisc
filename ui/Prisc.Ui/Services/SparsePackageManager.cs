@@ -202,9 +202,13 @@ namespace Prisc.UI
                 Debug.WriteLine("SparsePackageManager: failed to apply sparse package: " + ex);
                 LastError = ex.Message;
 
-                // the deployment service refused (policy, a broken AppX service, a hang): retrying
-                // on every start changes nothing, so automatic syncs stop for this app version
-                if (enabled && PackageDeployment.IsDeploymentFailure(ex))
+                // the deployment service refused (policy, a broken AppX service): retrying on every
+                // start changes nothing, so automatic syncs stop for this app version. A timeout is
+                // not such a refusal: the service waits on processes that still have the package
+                // loaded (Explorer's dllhost surrogate after a right-click; seen past 90 s on a
+                // dev machine, "Failed to reach state PackagesInUseClosed"), which a later start
+                // usually finds gone, so startup keeps retrying it.
+                if (enabled && PackageDeployment.IsDeploymentFailure(ex) && !PackageDeployment.IsTimeout(ex))
                 {
                     AppLog.Info("SparsePackageManager: registration failed; startup stops retrying it until the next "
                                 + "app version or a settings change: " + ex.Message);
@@ -227,7 +231,9 @@ namespace Prisc.UI
         ///
         /// Once the deployment service has refused this app version's registration, an automatic
         /// sync (startup, the update hook) no longer tries: the failure is an environment problem
-        /// that a retry on every start only re-reports, and a hung service would cost each start
+        /// that a retry on every start only re-reports. A registration that timed out is not
+        /// recorded (the service was most likely waiting on a process that had the package
+        /// loaded), so the next start tries again, in the background, at the cost of up to
         /// <see cref="DeploymentTimeout"/>. It leaves the recorded error in <see cref="LastError"/>
         /// for the settings page instead. A new app version tries once more, and
         /// <paramref name="userInitiated"/> (the user changed one of the extension's settings)
