@@ -21,7 +21,7 @@
     <!-- WASAPI via built-in COM interop; all call sites are OperatingSystem.IsWindows()-guarded -->
     <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <PackageReference Include="Sentry" Version="7.0.1" />
+    <PackageReference Include="Sentry" Version="7.1.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Prisc.Drawing\Prisc.Drawing.csproj" />
