@@ -110,7 +110,7 @@ pub(crate) struct Event(HANDLE);
 
 // SAFETY: a Win32 event handle is a process-wide kernel object reference, not thread-affine state:
 // WaitForSingleObject, SetEventOnCompletion and CloseHandle all accept it from any thread. windows
-// 0.62 models HANDLE as a raw pointer newtype, which is the only reason it is not Send already.
+// 0.101 models HANDLE as a raw pointer newtype, which is the only reason it is not Send already.
 unsafe impl Send for Event {}
 
 impl Event {

@@ -13,13 +13,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use windows::Foundation::Uri;
+use windows::Foundation::{AsyncOperationWithProgressCompletedHandler, AsyncStatus, IAsyncOperationWithProgress, Uri};
 use windows::Management::Deployment::{AddPackageOptions, DeploymentProgress, DeploymentResult, PackageManager, PackageTypes};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_TIMEOUT, E_FAIL, HANDLE, RPC_S_CALLPENDING};
 use windows::Win32::System::Com::{CoWaitForMultipleHandles, COWAIT_DEFAULT};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows_core::{GUID, HRESULT, HSTRING, PCWSTR};
-use windows_future::{AsyncOperationWithProgressCompletedHandler, AsyncStatus, IAsyncOperationWithProgress};
 
 use crate::error::{Error, Result};
 use crate::platform::windows::com::ScopedApartment;
@@ -102,7 +101,7 @@ pub(crate) fn remove(name: &str, timeout: Duration) -> Result<u32> {
         let operation = manager
             .RemovePackageAsync(&full_name)
             .map_err(|e| os_error(&e, "PackageManager.RemovePackageAsync"))?;
-        wait(&operation, deadline, &format!("Removing {full_name}"))?;
+        wait(&operation, deadline, &format!("Removing {}", full_name.display()))?;
         removed += 1;
     }
     Ok(removed)
@@ -200,7 +199,7 @@ fn outcome(operation: &DeploymentOperation, what: &str) -> Result<()> {
                 .unwrap_or(fallback);
             let text = result
                 .ErrorText()
-                .map(|t| t.to_string())
+                .map(|t| t.to_string_lossy())
                 .unwrap_or_default();
             Err(deployment_error(code, what, &text, result.ActivityId().ok()))
         }

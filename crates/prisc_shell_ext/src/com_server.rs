@@ -236,7 +236,7 @@ fn spawn_detached(exe: &Path, command: &str, paths: &[String]) -> windows::core:
 fn com_error(error: std::io::Error) -> windows::core::Error {
     match error.raw_os_error() {
         Some(code) if code < 0 => windows::core::Error::from_hresult(HRESULT(code)),
-        Some(code) => windows::core::Error::from_hresult(HRESULT::from_win32(code as u32)),
+        Some(code) => windows::core::Error::from(windows::core::WIN32_ERROR(code as u32)),
         None => windows::core::Error::from_hresult(E_FAIL),
     }
 }

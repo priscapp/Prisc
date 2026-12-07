@@ -94,12 +94,14 @@ fn read_bstr(properties: &IPropertyBag, name: PCWSTR) -> Option<String> {
         return None;
     }
     // SAFETY: the type tag says the union holds a BSTR.
-    Some(unsafe {
+    let text = unsafe {
         value
             .Anonymous
             .Anonymous
             .Anonymous
             .bstrVal
+            .display()
             .to_string()
-    })
+    };
+    Some(text)
 }
