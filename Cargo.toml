@@ -107,7 +107,7 @@ egui_plot = "0.38"
 arboard = "3.6"
 rfd = { version = "0.18", default-features = false }
 xdialog = "4.1"
-windows = "0.62"
+windows = "0.101"
 objc2 = "0.6"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"

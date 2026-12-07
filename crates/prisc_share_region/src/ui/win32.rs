@@ -15,7 +15,7 @@
 //! which is where it is about to be. They stop mattering the instant the prompt is accepted, because from
 //! then on the window is a bare `WS_POPUP` sized to the region in capture px.
 //!
-//! Uses the `windows` crate (0.62) rather than prisc_recorder's `windows-sys`.
+//! Uses the `windows` crate (0.101) rather than prisc_recorder's `windows-sys`.
 //! The window and the `App` state live for the whole process (exit only ever
 //! happens through `AppEvents::quit` → `prisc_ipc::lifetime::exit`), which is
 //! why the `Box<App>` is deliberately leaked and no window handle is ever

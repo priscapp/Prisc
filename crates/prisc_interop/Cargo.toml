@@ -51,13 +51,9 @@ syn = { version = "3", features = ["full", "extra-traits"] }
 libloading.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# windows-core at the same 0.62 minor as `windows`, so HRESULT / GUID / Interface are the same types
+# windows-core at the same 0.101 minor as `windows`, so HRESULT / GUID / Interface are the same types
 # the `windows` signatures use.
-windows-core = "0.62"
-# The WinRT async types (IAsyncOperationWithProgress and its completion handler) the PackageManager
-# calls return; `windows` 0.62 names them from this crate without re-exporting them. The same 0.3
-# minor `windows` itself depends on, so the types are identical.
-windows-future = "0.3"
+windows-core = "0.101"
 # One feature per line, sorted. An area may append the one line it finds missing.
 windows = { workspace = true, features = [
     "ApplicationModel",
