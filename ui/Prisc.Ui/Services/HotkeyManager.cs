@@ -21,6 +21,7 @@ namespace Prisc.UI
         ColorWheel,
         NewImageEditor,
         NewVideoEditor,
+        ShowRecent,
     }
 
     /// <summary>
@@ -289,6 +290,7 @@ namespace Prisc.UI
                 Entry(HotkeyId.ColorWheel, nameof(SettingsHotkey.ColorWheelShortcut), s => s.ColorWheelShortcut, (s, g) => s.ColorWheelShortcut = g),
                 Entry(HotkeyId.NewImageEditor, nameof(SettingsHotkey.NewImageEditorShortcut), s => s.NewImageEditorShortcut, (s, g) => s.NewImageEditorShortcut = g),
                 Entry(HotkeyId.NewVideoEditor, nameof(SettingsHotkey.NewVideoEditorShortcut), s => s.NewVideoEditorShortcut, (s, g) => s.NewVideoEditorShortcut = g),
+                Entry(HotkeyId.ShowRecent, nameof(SettingsHotkey.ShowRecentShortcut), s => s.ShowRecentShortcut, (s, g) => s.ShowRecentShortcut = g),
             };
 
             foreach (var entry in _entries)

@@ -43,7 +43,7 @@ namespace Prisc.Ui.Tests
         {
             Assert.Equal(new[] { "Capture", "Record & share", "Draw", "Open", "Upload" },
                 HotkeyPageLayout.Sections.Select(s => s.Title));
-            Assert.Equal(new[] { HotkeyId.ColorWheel, HotkeyId.NewImageEditor, HotkeyId.NewVideoEditor },
+            Assert.Equal(new[] { HotkeyId.ColorWheel, HotkeyId.NewImageEditor, HotkeyId.NewVideoEditor, HotkeyId.ShowRecent },
                 HotkeyPageLayout.Sections.Single(s => s.Title == "Open").Actions);
         }
 

@@ -664,9 +664,10 @@ namespace Prisc
                 menu.Add(new NativeMenuItemSeparator());
             }
 
-            var uploads = new NativeMenuItem("Recents & Uploads");
-            uploads.Click += (s, e) => PageManager.Current.GetSettingsPage().Open(SettingsPageTab.RecentSessions);
-            menu.Add(uploads);
+            var recent = new NativeMenuItem("Show Recent");
+            ApplyGesture(recent, HotkeyId.ShowRecent);
+            recent.Click += (s, e) => ShowRecent();
+            menu.Add(recent);
 
             var settings = new NativeMenuItem("Settings");
             settings.Click += (s, e) => PageManager.Current.GetSettingsPage().Open(SettingsPageTab.SettingsSystem);
@@ -741,6 +742,9 @@ namespace Prisc
 
         public void ShowNewImageEditor() => EditorWindow.ShowSession(null);
 
+        /// <summary>The Recent page, for its tray item and hotkey.</summary>
+        public void ShowRecent() => PageManager.Current.GetSettingsPage().Open(SettingsPageTab.RecentSessions);
+
         /// <summary>A no-op while recording is switched off, like <see cref="ToggleRecording"/>: the
         /// video editor leaves the app with it (and its hotkey is unregistered then anyway).</summary>
         public void ShowNewVideoEditor()
@@ -802,6 +806,7 @@ namespace Prisc
             _hotkeys.SetAction(HotkeyId.ColorWheel, ShowColorWheel);
             _hotkeys.SetAction(HotkeyId.NewImageEditor, ShowNewImageEditor);
             _hotkeys.SetAction(HotkeyId.NewVideoEditor, ShowNewVideoEditor);
+            _hotkeys.SetAction(HotkeyId.ShowRecent, ShowRecent);
 
             // rebuild the tray menu whenever a gesture or its registration status changes, so the
             // shortcut text beside each item stays current (decision table #48 / §6). Statuses

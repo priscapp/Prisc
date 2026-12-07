@@ -214,9 +214,10 @@ namespace Prisc.Ui.Tests
             Assert.Equal(nameof(SettingsHotkey.ColorWheelShortcut), manager.GetEntry(HotkeyId.ColorWheel).SettingsProperty);
             Assert.Equal(nameof(SettingsHotkey.NewImageEditorShortcut), manager.GetEntry(HotkeyId.NewImageEditor).SettingsProperty);
             Assert.Equal(nameof(SettingsHotkey.NewVideoEditorShortcut), manager.GetEntry(HotkeyId.NewVideoEditor).SettingsProperty);
+            Assert.Equal(nameof(SettingsHotkey.ShowRecentShortcut), manager.GetEntry(HotkeyId.ShowRecent).SettingsProperty);
             Assert.Same(manager.GetEntry(HotkeyId.ColorWheel), manager.GetEntryForProperty(nameof(SettingsHotkey.ColorWheelShortcut)));
 
-            foreach (var id in new[] { HotkeyId.ColorWheel, HotkeyId.NewImageEditor, HotkeyId.NewVideoEditor })
+            foreach (var id in new[] { HotkeyId.ColorWheel, HotkeyId.NewImageEditor, HotkeyId.NewVideoEditor, HotkeyId.ShowRecent })
                 Assert.Empty(manager.GetEntry(id).Gestures);
 
             // the four defaults, one registration each, and nothing else

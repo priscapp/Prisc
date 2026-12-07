@@ -181,6 +181,14 @@ namespace Prisc.Config
             set => Set(ref _newVideoEditorShortcut, value ?? GestureList.Empty);
         }
 
+        // the Recent page, like the tray's Show Recent item; no default, as for the tool windows
+        [DisplayName("Show Recent")]
+        public GestureList ShowRecentShortcut
+        {
+            get => _showRecentShortcut;
+            set => Set(ref _showRecentShortcut, value ?? GestureList.Empty);
+        }
+
         private GestureList _fileUploadShortcut = GestureList.Empty;
         private GestureList _clipboardUploadShortcut = GestureList.Empty;
         // the screenshot actions' defaults depend on the OS, so the constructor sets them
@@ -210,5 +218,6 @@ namespace Prisc.Config
         private GestureList _colorWheelShortcut = GestureList.Empty;
         private GestureList _newImageEditorShortcut = GestureList.Empty;
         private GestureList _newVideoEditorShortcut = GestureList.Empty;
+        private GestureList _showRecentShortcut = GestureList.Empty;
     }
 }

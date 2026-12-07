@@ -54,12 +54,13 @@ namespace Prisc.UI.Config
                 new HotkeyRow(HotkeyId.DrawOnScreen, "On Screen"),
                 new HotkeyRow(HotkeyId.DrawOnScreenshot, "On Instant Screenshot"),
             }),
-            // the tool windows, in the tray menu's order
+            // the tool windows and the Recent page, in the tray menu's order
             new HotkeySection("Open", new[]
             {
                 new HotkeyRow(HotkeyId.ColorWheel, "Color Wheel"),
                 new HotkeyRow(HotkeyId.NewImageEditor, "New Image Editor"),
                 new HotkeyRow(HotkeyId.NewVideoEditor, "New Video Editor"),
+                new HotkeyRow(HotkeyId.ShowRecent, "Recent"),
             }),
             new HotkeySection("Upload", new[]
             {

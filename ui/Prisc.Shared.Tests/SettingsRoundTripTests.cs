@@ -845,6 +845,7 @@ namespace Prisc.Shared.Tests
             Assert.Empty(hotkeys.ColorWheelShortcut);
             Assert.Empty(hotkeys.NewImageEditorShortcut);
             Assert.Empty(hotkeys.NewVideoEditorShortcut);
+            Assert.Empty(hotkeys.ShowRecentShortcut);
         }
 
         [Fact]
