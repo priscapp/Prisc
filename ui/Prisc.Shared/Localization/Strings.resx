@@ -248,7 +248,7 @@
     <comment>Tray menu item: opens an empty image editor window.</comment>
   </data>
   <data name="Tray_RecentsAndUploads" xml:space="preserve">
-    <value>Recents &amp; Uploads</value>
+    <value>Show Recent</value>
     <comment>Tray menu item: opens the Recent page.</comment>
   </data>
   <data name="Tray_Settings" xml:space="preserve">
