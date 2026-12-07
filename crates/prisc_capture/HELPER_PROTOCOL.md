@@ -213,7 +213,7 @@ pub mod lifetime {
     /// Fire the quit path. First call runs on_quit and arms the timer; later calls no-op.
     pub fn trigger(reason: QuitReason);
     /// Overrides the final exit primitive (recorder/share_region: platform::exit_process,
-    /// which skips libobs's broken static destructors; prisc_ai: exit_now). Default
+    /// which skips libobs's broken static destructors; prisc_ai, prisc_capture: exit_now). Default
     /// std::process::exit.
     pub fn set_exit_fn(f: fn(i32) -> !);
     /// A raw exit (_exit / TerminateProcess): no atexit handlers, static destructors or DLL
@@ -495,6 +495,20 @@ ends the overlay instead of orphaning it), and it always ends with one terminal:
 - `quit`/EOF mid-capture: `done{result:"cancelled"}`, exit 0, session not written.
 - Exit codes 3 and 4 keep their meaning, each preceded by a best-effort fatal `error`
   (`permission` / `failed`).
+
+**Ordering and exit (both modes).** The cycle's outcome goes out before any of the cycle's
+windows, GPU devices or render workers are torn down: one-shot emits `done` and exits without
+tearing them down at all; standby emits `capture_finished`, then tears down. A driver that
+faults during teardown (CLOWD-2: an Intel UHD 620 dying after a successful Copy) must not cost
+the user a capture that already worked. Every exit is `lifetime::exit_now` after the exit hooks
+(the Sentry flush): a normal exit runs every DLL's detach, GPU drivers included, and the quit
+path exits from its own thread while the overlay may be inside the driver. Nothing is lost:
+protocol lines flush per emit, `capture.log` is line-buffered and closed before the terminal,
+the session files are written synchronously by the action, and the clipboard is no different
+from before: Windows owns the data once `SetClipboardData` returns, and on macOS neither `exit` nor
+`_exit` runs the AppKit termination that would fulfil pasteboard promises. The shell still watches for a nonzero
+exit **after** `done`: the capture stands (no error shown), and it is reported to Sentry as
+"Capture process crashed after finishing" (`capture.process-crash-after-done`).
 
 ### 4.6 `prisc_ai` (no catalog)
 
@@ -802,7 +816,10 @@ Behaviour:
   2. Terminal non-error event → `None`.
   3. Fatal `error` → `FatalError`.
   4. No terminal: exit code 3 → `NoScreenPermission`, 4 → `CaptureFailed`,
-     7 → `InferenceUnavailable`, anything else (0 included, `StopAsync` or not) → `Crashed`.
+     7 → `InferenceUnavailable`, 0xC000026B (`STATUS_DLL_INIT_FAILED_LOGOFF`, a process created
+     while the session is logging off; `HelperExitCodes.DllInitFailedLogoff`) → `SessionEnded`,
+     anything else (0 included, `StopAsync` or not) → `Crashed`. `StartAsync` keeps
+     `SessionEnded` (like the other exit-code failures) instead of folding it into `StartFailed`.
 - **Send**: serializes with `spec.Encode` and writes one line under a lock; an `IOException`
   (child gone) returns false and marks stdin closed.
 

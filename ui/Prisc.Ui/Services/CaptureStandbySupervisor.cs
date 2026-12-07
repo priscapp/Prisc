@@ -39,6 +39,11 @@ namespace Prisc.UI
         /// true hang would otherwise swallow tray clicks and block updates forever.</summary>
         private static readonly TimeSpan OverlayHangTimeout = TimeSpan.FromMinutes(30);
 
+        /// <summary>How long an unexplained exit waits for the session end that may explain it
+        /// (<see cref="SessionEnd.WaitAsync"/>). Logoff routinely kills the capturer a moment before
+        /// the shell hears about it; the restart is held back for this long anyway.</summary>
+        private static readonly TimeSpan SessionEndSettle = TimeSpan.FromSeconds(2);
+
         private static CaptureStandbySupervisor _current;
 
         /// <summary>True while the standby capturer's overlay is on screen (or an accepted
@@ -57,6 +62,12 @@ namespace Prisc.UI
         private long _overlayOpenedAtTicks;
         private int _watchdogKilled;
 
+        /// <summary>The report for the last crash, held until the restart after it shows the
+        /// session is not ending. During logoff that restart is the one reliable witness: it fails
+        /// with STATUS_DLL_INIT_FAILED_LOGOFF (CLOWD-2V) even when no message reached the shell
+        /// before the capturer was killed (CLOWD-1P).</summary>
+        private Action _pendingCrashReport;
+
         public CaptureStandbySupervisor(Action onFallback)
         {
             _onFallback = onFallback;
@@ -69,6 +80,9 @@ namespace Prisc.UI
             SettingsRoot.Current.Recording.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.Uploads.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.ShareRegion.PropertyChanged += OnSettingsChanged;
+            // stops before Windows' own teardown of the session can be mistaken for a crash, and
+            // before a restart can be attempted into a window station that refuses new processes
+            SessionEnd.Began += Dispose;
             _ = Task.Run(RunAsync);
         }
 
@@ -131,6 +145,19 @@ namespace Prisc.UI
 
         private async Task SuperviseAsync()
         {
+            try
+            {
+                await SuperviseLoopAsync();
+            }
+            finally
+            {
+                // every way out still reports it, unless that way out was the session ending
+                FlushCrashReport();
+            }
+        }
+
+        private async Task SuperviseLoopAsync()
+        {
             int failures = 0;
             while (!_stop.IsCancellationRequested)
             {
@@ -166,6 +193,7 @@ namespace Prisc.UI
                             SettingsRoot.Current.General.LastSavePath),
                         new HelperStartOptions { KillEntireTree = false });
                     var startedUtc = DateTime.UtcNow;
+                    FlushCrashReport();
                     lock (_stdinGate)
                         _client = client;
                     // Dekker pair with Dispose (Cancel then Kill-via-_client): a Dispose that ran
@@ -241,6 +269,15 @@ namespace Prisc.UI
                         return;
                     }
 
+                    // Logoff and shutdown kill the capturer like anything else; that is the end
+                    // of the session, not a crash, and there is nothing to restart into.
+                    if (SessionEnd.Explains(outcome.Failure) || await SessionEnd.WaitAsync(SessionEndSettle, _stop.Token))
+                    {
+                        SessionEnd.Begin("standby capturer exit " + HelperExitCodes.Format(outcome.ExitCode));
+                        Debug.WriteLine($"Standby capturer ended with the session: {outcome.Describe()}");
+                        return;
+                    }
+
                     // The standby process never exits on its own while the shell lives, so any
                     // exit here is a failure of some kind. Uptime does not forgive a watchdog
                     // kill: a capturer that hangs on every capture always runs "stably" past the
@@ -251,18 +288,31 @@ namespace Prisc.UI
                     failures++;
 
                     Debug.WriteLine($"Standby capturer ended: {outcome.Describe()}");
-                    ReportCrash(outcome, failures, TryReadCaptureLog(sessionDir));
+                    var crashFailures = failures;
+                    var captureLog = TryReadCaptureLog(sessionDir);
+                    Volatile.Write(ref _pendingCrashReport, () => ReportCrash(outcome, crashFailures, captureLog));
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested)
                 {
+                    return;
+                }
+                catch (HelperStartException ex) when (SessionEnd.Explains(ex.Failure))
+                {
+                    // the restart probe: Windows would not start it because the session is ending,
+                    // so the exit before it was the session ending too (the finally discards it)
+                    Debug.WriteLine("Standby capturer not restarted, the session is ending: " + ex.Message);
+                    SessionEnd.Begin("capturer start refused at logoff");
                     return;
                 }
                 catch (Exception ex)
                 {
                     failures++;
                     Debug.WriteLine("Standby capturer failed: " + ex);
-                    ex.Data["consecutive_failures"] = failures;
-                    SentryConfig.CaptureHandled(ex, "capture.standby-supervisor");
+                    FlushCrashReport();
+                    SentryConfig.CaptureHandled(ex, "capture.standby-supervisor",
+                        ("exit_code", HelperExitCodes.Format((ex as HelperStartException)?.ExitCode)),
+                        ("helper_failure", (ex as HelperStartException)?.Failure.ToString()),
+                        ("consecutive_failures", failures.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 }
                 finally
                 {
@@ -293,6 +343,15 @@ namespace Prisc.UI
                     return;
                 }
             }
+        }
+
+        /// <summary>Sends the held crash report, or drops it if the session has started ending
+        /// since.</summary>
+        private void FlushCrashReport()
+        {
+            var pending = Interlocked.Exchange(ref _pendingCrashReport, null);
+            if (!SessionEnd.IsUnderway)
+                pending?.Invoke();
         }
 
         /// <summary>The only self-heal for a hung-but-alive capturer: if the overlay has
@@ -419,22 +478,23 @@ namespace Prisc.UI
 
         private static void ReportCrash(HelperOutcome<CaptureEvent> outcome, int failures, string captureLog)
         {
+            // the specifics go in tags, searchable, and never in the message, so every capturer
+            // death stays one issue
             var crash = new InvalidOperationException(failures >= MaxConsecutiveFailures
                 ? "Standby capturer disabled after consecutive crashes"
                 : "Standby capturer exited unexpectedly");
-            crash.Data["exit_code"] = outcome.ExitCode;
-            crash.Data["failure"] = outcome.Failure.ToString();
-            crash.Data["error_code"] = outcome.Error?.Code;
-            crash.Data["consecutive_failures"] = failures;
             SentryConfig.AttachProcessLog(crash, ("error", outcome.Error?.Message), ("stderr", outcome.StderrTail),
                 ("capture.log", captureLog));
             SentryConfig.CaptureHandled(crash, failures >= MaxConsecutiveFailures
-                ? "capture.standby-consecutive-crashes"
-                : "capture.standby-process-crash");
+                    ? "capture.standby-consecutive-crashes"
+                    : "capture.standby-process-crash",
+                [.. SentryConfig.HelperOutcomeTags(outcome),
+                    ("consecutive_failures", failures.ToString(System.Globalization.CultureInfo.InvariantCulture))]);
         }
 
         public void Dispose()
         {
+            SessionEnd.Began -= Dispose;
             SettingsRoot.Current.Capture.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.General.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.Recording.PropertyChanged -= OnSettingsChanged;

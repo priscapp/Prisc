@@ -92,6 +92,33 @@ namespace Prisc.Ipc.Tests
             Assert.Equal(HelperExit.NoScreenPermission, ex.ExitCode);
         }
 
+        /// <summary>A (re)start during logoff dies in the loader; that is the session ending, not a
+        /// helper that failed to start (CLOWD-2V).</summary>
+        [Fact]
+        public async Task An_exit_before_hello_during_logoff_is_session_ended()
+        {
+            var child = new FakeChild();
+            var client = new HelperClient<CaptureEvent, CaptureCommand>(HelperSpecs.Capture, child.ToHelperChild(), null)
+            {
+                PumpDrainTimeout = Short,
+                KillWait = Short,
+                QuitGrace = Short,
+            };
+            child.Exit(HelperExitCodes.DllInitFailedLogoff);
+
+            var ex = await Assert.ThrowsAsync<HelperStartException>(() =>
+                HelperClient<CaptureEvent, CaptureCommand>.StartAsync(client, "prisc_capture", default).WaitAsync(Generous));
+            Assert.Equal(HelperFailure.SessionEnded, ex.Failure);
+        }
+
+        [Theory]
+        [InlineData(-1073741205, "0xC000026B")]
+        [InlineData(-1073741819, "0xC0000005")]
+        [InlineData(101, "0x00000065")]
+        [InlineData(null, "unknown")]
+        public void Exit_codes_format_as_hex(int? exitCode, string expected) =>
+            Assert.Equal(expected, HelperExitCodes.Format(exitCode));
+
         [Fact]
         public async Task No_hello_in_time_is_a_hello_timeout()
         {
@@ -165,17 +192,62 @@ namespace Prisc.Ipc.Tests
             Assert.Equal(HelperFailure.Crashed, (await client.Completion).Failure);
         }
 
+        private static int CommandCount(FakeChild child)
+        {
+            lock (child.Commands)
+                return child.Commands.Count;
+        }
+
         [Fact]
-        public async Task Only_one_wait_may_be_outstanding_and_an_exit_fails_it()
+        public async Task A_second_wait_queues_until_the_first_is_answered()
+        {
+            var (client, child) = await StartRecorderAsync();
+            child.OnCommand = line =>
+            {
+                if (line.Contains("\"start\""))
+                    child.WriteStdout("""{"type":"started_recording","tracks":{"screen":{"index":0,"width":8,"height":8},"audio":[]}}""");
+            };
+
+            // the recording page's configure still unanswered when a hotkey starts the recording
+            // (CLOWD-2T): the start used to fail with "already waiting for its reply"
+            var configure = client.SendAndWaitAsync(new RecorderCommand.Configure("/tmp/s.json"),
+                e => e is RecorderEvent.ConfigureApplied or RecorderEvent.ConfigureError, Generous);
+            var start = client.SendAndWaitAsync(new RecorderCommand.Start(),
+                e => e is RecorderEvent.StartedRecording, Generous);
+
+            // only the configure is on the wire; the start goes out once it is answered
+            await Task.Delay(Short);
+            Assert.Equal(1, CommandCount(child));
+            Assert.False(start.IsCompleted);
+
+            child.WriteStdout("""{"type":"configure_applied","ignored_keys":[]}""");
+            Assert.IsType<RecorderEvent.ConfigureApplied>(await configure.WaitAsync(Generous));
+            Assert.IsType<RecorderEvent.StartedRecording>(await start.WaitAsync(Generous));
+
+            lock (child.Commands)
+            {
+                Assert.Equal(2, child.Commands.Count);
+                Assert.Contains("\"configure\"", child.Commands[0]);
+                Assert.Equal("{\"type\":\"start\"}", child.Commands[1]);
+            }
+
+            child.Exit(0);
+            await client.DisposeAsync();
+        }
+
+        [Fact]
+        public async Task An_exit_fails_the_outstanding_wait_and_the_queued_one()
         {
             var (client, child) = await StartRecorderAsync();
 
             var first = client.SendAndWaitAsync(new RecorderCommand.Start(), e => e is RecorderEvent.StartedRecording, Generous);
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                client.SendAndWaitAsync(new RecorderCommand.Pause(), e => e is RecorderEvent.RecordingPaused, Generous));
+            var queued = client.SendAndWaitAsync(new RecorderCommand.Pause(), e => e is RecorderEvent.RecordingPaused, Generous);
 
             child.Exit(1);
             await Assert.ThrowsAsync<InvalidOperationException>(() => first.WaitAsync(Generous));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => queued.WaitAsync(Generous));
+            // the queued command was never written: there was nobody left to answer it
+            Assert.Equal(1, CommandCount(child));
         }
 
         [Fact]
@@ -228,6 +300,7 @@ namespace Prisc.Ipc.Tests
         [InlineData(HelperExit.NoScreenPermission, HelperFailure.NoScreenPermission)]
         [InlineData(HelperExit.CaptureFailed, HelperFailure.CaptureFailed)]
         [InlineData(HelperExit.InferenceUnavailable, HelperFailure.InferenceUnavailable)]
+        [InlineData(HelperExitCodes.DllInitFailedLogoff, HelperFailure.SessionEnded)]
         public async Task An_exit_without_a_terminal_maps_its_code(int exitCode, HelperFailure expected)
         {
             var (client, child) = await StartRecorderAsync();
