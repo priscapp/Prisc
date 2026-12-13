@@ -132,6 +132,20 @@ namespace Prisc.UI
         private async Task SuperviseAsync()
         {
             int failures = 0;
+            // The report for the last exit, held until the restart after it says whether the
+            // session is ending. Logoff kills the capturer before the shell hears anything, so the
+            // exit alone looks like any crash (CLOWD-1P); the restart is the witness: Windows
+            // refuses it with STATUS_DLL_INIT_FAILED_LOGOFF (CLOWD-2V). Sent when the restart
+            // succeeds, fails for any other reason, or is not attempted (fallback); dropped when
+            // the restart is refused at logoff or Prisc is stopping during the backoff.
+            Action heldCrashReport = null;
+            void SendHeldCrashReport()
+            {
+                var report = heldCrashReport;
+                heldCrashReport = null;
+                report?.Invoke();
+            }
+
             while (!_stop.IsCancellationRequested)
             {
                 string sessionDir = null;
@@ -166,6 +180,7 @@ namespace Prisc.UI
                             SettingsRoot.Current.General.LastSavePath),
                         new HelperStartOptions { KillEntireTree = false });
                     var startedUtc = DateTime.UtcNow;
+                    SendHeldCrashReport();
                     lock (_stdinGate)
                         _client = client;
                     // Dekker pair with Dispose (Cancel then Kill-via-_client): a Dispose that ran
@@ -251,16 +266,26 @@ namespace Prisc.UI
                     failures++;
 
                     Debug.WriteLine($"Standby capturer ended: {outcome.Describe()}");
-                    ReportCrash(outcome, failures, TryReadCaptureLog(sessionDir));
+                    var crashFailures = failures;
+                    var captureLog = TryReadCaptureLog(sessionDir);
+                    heldCrashReport = () => ReportCrash(outcome, crashFailures, captureLog);
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested)
                 {
+                    return;
+                }
+                catch (HelperStartException ex) when (ex.Failure == HelperFailure.SessionEnded)
+                {
+                    // the restart probe: the exit before it was the session ending too, and there
+                    // is nothing to restart into
+                    Debug.WriteLine("Standby capturer not restarted, the session is ending: " + ex.Message);
                     return;
                 }
                 catch (Exception ex)
                 {
                     failures++;
                     Debug.WriteLine("Standby capturer failed: " + ex);
+                    SendHeldCrashReport();
                     SentryConfig.CaptureHandled(ex, "capture.standby-supervisor",
                         ("exit_code", HelperExitCodes.Format((ex as HelperStartException)?.ExitCode)),
                         ("helper_failure", (ex as HelperStartException)?.Failure.ToString()),
@@ -283,6 +308,7 @@ namespace Prisc.UI
 
                 if (failures >= MaxConsecutiveFailures)
                 {
+                    SendHeldCrashReport();
                     Fallback($"{failures} consecutive standby failures");
                     return;
                 }

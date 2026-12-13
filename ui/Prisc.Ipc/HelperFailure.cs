@@ -33,6 +33,11 @@ namespace Prisc.Ipc
         /// <summary>The process exited without a terminal event, for any other reason.</summary>
         Crashed,
 
+        /// <summary>Windows would not let the process start because the session is logging off
+        /// (<see cref="HelperExitCodes.DllInitFailedLogoff"/>). Not a crash: nothing a restart or
+        /// a crash report can do anything about.</summary>
+        SessionEnded,
+
         /// <summary><see cref="HelperClient{TEvent, TCommand}.StopAsync"/> had to kill it.</summary>
         Timeout,
     }
@@ -66,6 +71,11 @@ namespace Prisc.Ipc
     /// the helper itself (<see cref="HelperExit"/> holds the ones it chooses).</summary>
     public static class HelperExitCodes
     {
+        /// <summary><c>STATUS_DLL_INIT_FAILED_LOGOFF</c> (0xC000026B): the loader refused to
+        /// initialize user32 in a process created while its window station was shutting down. A
+        /// helper (re)started during logoff or shutdown ends with it before running any code.</summary>
+        public const int DllInitFailedLogoff = unchecked((int)0xC000026B);
+
         /// <summary>An exit code as Sentry tags and logs show it: always hex, since the codes
         /// that matter most here are Windows NTSTATUS values (0xC0000005, 0xC000026B), which are
         /// unrecognizable as signed decimals.</summary>
