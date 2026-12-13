@@ -505,8 +505,8 @@ ends the overlay instead of orphaning it), and it always ends with one terminal:
 
 **One-shot reports before teardown.** One-shot emits `done` and exits without tearing down its
 windows, GPU devices or render workers, and its exit fn is `lifetime::exit_now`, so no DLL detach
-runs either. A driver that faults in teardown (CLOWD-2: an Intel UHD 620 dying after a successful
-Copy) must not cost the user a capture that already worked. Nothing waits on a normal exit:
+runs either. A driver that faults in teardown (CLOWD-2: an Intel UHD 620 dying after a finished
+capture) must not cost the user a capture that already worked. Nothing waits on a normal exit:
 protocol lines flush per emit, `capture.log` is line-buffered, and the clipboard and session files
 are complete once the action returns. Standby still tears each cycle down before
 `capture_finished`, which keeps meaning the capturer is ready for the next one.

@@ -206,15 +206,17 @@ pub fn triggered() -> Option<QuitReason> {
 }
 
 /// Overrides the final exit primitive (recorder/share_region: `platform::exit_process`, which
-/// skips libobs's broken static destructors). Default `std::process::exit`.
+/// skips libobs's broken static destructors; prisc_ai and one-shot prisc_capture: [`exit_now`]).
+/// Default `std::process::exit`.
 pub fn set_exit_fn(f: fn(i32) -> !) {
     GLOBAL.set_exit_fn(f);
 }
 
 /// An exit fn for [`set_exit_fn`] that ends the process on the spot: no atexit handlers, no C++
 /// static destructors, no DLL teardown. For helpers whose native libraries cannot survive being
-/// torn down while another thread is still inside them (prisc_ai mid-inference). Anything that
-/// must reach a file or pipe has to be flushed before it is called.
+/// torn down while another thread is still inside them (prisc_ai mid-inference, a one-shot
+/// capture's GPU driver). Anything that must reach a file or pipe has to be flushed before it
+/// is called.
 pub fn exit_now(code: i32) -> ! {
     #[cfg(unix)]
     unsafe {
