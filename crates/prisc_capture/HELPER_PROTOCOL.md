@@ -213,8 +213,8 @@ pub mod lifetime {
     /// Fire the quit path. First call runs on_quit and arms the timer; later calls no-op.
     pub fn trigger(reason: QuitReason);
     /// Overrides the final exit primitive (recorder/share_region: platform::exit_process,
-    /// which skips libobs's broken static destructors; prisc_ai, prisc_capture: exit_now). Default
-    /// std::process::exit.
+    /// which skips libobs's broken static destructors; prisc_ai and one-shot prisc_capture:
+    /// exit_now). Default std::process::exit.
     pub fn set_exit_fn(f: fn(i32) -> !);
     /// A raw exit (_exit / TerminateProcess): no atexit handlers, static destructors or DLL
     /// teardown.
@@ -496,19 +496,13 @@ ends the overlay instead of orphaning it), and it always ends with one terminal:
 - Exit codes 3 and 4 keep their meaning, each preceded by a best-effort fatal `error`
   (`permission` / `failed`).
 
-**Ordering and exit (both modes).** The cycle's outcome goes out before any of the cycle's
-windows, GPU devices or render workers are torn down: one-shot emits `done` and exits without
-tearing them down at all; standby emits `capture_finished`, then tears down. A driver that
-faults during teardown (CLOWD-2: an Intel UHD 620 dying after a successful Copy) must not cost
-the user a capture that already worked. Every exit is `lifetime::exit_now` after the exit hooks
-(the Sentry flush): a normal exit runs every DLL's detach, GPU drivers included, and the quit
-path exits from its own thread while the overlay may be inside the driver. Nothing is lost:
-protocol lines flush per emit, `capture.log` is line-buffered and closed before the terminal,
-the session files are written synchronously by the action, and the clipboard is no different
-from before: Windows owns the data once `SetClipboardData` returns, and on macOS neither `exit` nor
-`_exit` runs the AppKit termination that would fulfil pasteboard promises. The shell still watches for a nonzero
-exit **after** `done`: the capture stands (no error shown), and it is reported to Sentry as
-"Capture process crashed after finishing" (`capture.process-crash-after-done`).
+**One-shot reports before teardown.** One-shot emits `done` and exits without tearing down its
+windows, GPU devices or render workers, and its exit fn is `lifetime::exit_now`, so no DLL detach
+runs either. A driver that faults in teardown (CLOWD-2: an Intel UHD 620 dying after a successful
+Copy) must not cost the user a capture that already worked. Nothing waits on a normal exit:
+protocol lines flush per emit, `capture.log` is line-buffered, and the clipboard and session files
+are complete once the action returns. Standby still tears each cycle down before
+`capture_finished`, which keeps meaning the capturer is ready for the next one.
 
 ### 4.6 `prisc_ai` (no catalog)
 
