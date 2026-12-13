@@ -305,6 +305,13 @@ Windows caveats, stated so nobody relies on more than this:
   receive CTRL_LOGOFF / CTRL_SHUTDOWN once user32/gdi32 are loaded (libobs loads them). On
   Windows, **stdin EOF and the job object are the real mechanisms**; no test may expect a
   logoff or shutdown to flush through this path.
+- **Shutdown order (Windows).** `install` also calls `SetProcessShutdownParameters(0x100, 0)`,
+  the bottom of the apps' "shut down last" range (the default is 0x280). Windows ends a
+  session's processes one at a time, highest level first, so every helper is ended after the
+  shell. By then the shell has either heard `WM_QUERYENDSESSION` and stopped its helpers, or
+  been ended itself, so a logoff never shows it a helper dying for no reason (CLOWD-1P).
+  A (re)start that Windows refuses at logoff anyway exits with 0xC000026B, which the client maps
+  to `SessionEnded` (§7.2): not a crash, and not restarted.
 - **Parent death.** No watchdog and no `PRISC_PARENT_PID`. The parent holds the only write end
   of the child's stdin and the only read end of its stdout (both CLOEXEC / non-inheritable on
   both sides), so its death means stdin EOF (`trigger(StdinClosed)`) and, on the next emit,
