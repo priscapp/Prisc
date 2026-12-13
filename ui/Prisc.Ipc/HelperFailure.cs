@@ -62,6 +62,17 @@ namespace Prisc.Ipc
         }
     }
 
+    /// <summary>Helper exit codes as reports show them, including those that do not come from
+    /// the helper itself (<see cref="HelperExit"/> holds the ones it chooses).</summary>
+    public static class HelperExitCodes
+    {
+        /// <summary>An exit code as Sentry tags and logs show it: always hex, since the codes
+        /// that matter most here are Windows NTSTATUS values (0xC0000005, 0xC000026B), which are
+        /// unrecognizable as signed decimals.</summary>
+        public static string Format(int? exitCode) =>
+            exitCode is int code ? "0x" + unchecked((uint)code).ToString("X8", System.Globalization.CultureInfo.InvariantCulture) : "unknown";
+    }
+
     /// <summary>A helper could not be started: it failed to spawn, never said <c>hello</c>, said the wrong
     /// one, or exited first. The process has already been killed.</summary>
     public sealed class HelperStartException : Exception

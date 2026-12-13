@@ -155,18 +155,15 @@ namespace Prisc.UI
                     // without running Rust code: a native fault in a GPU driver, an abort out of
                     // an FFI frame, or a kill. Its exit and log are all that survives those, so
                     // report from this side. Keep the message free of the exit code so Sentry
-                    // groups every capturer death into one issue; the specifics ride along in Data.
+                    // groups every capturer death into one issue; the specifics go in tags.
                     var crash = new InvalidOperationException("Capture process exited unexpectedly");
-                    crash.Data["exit_code"] = outcome.ExitCode;
-                    crash.Data["failure"] = outcome.Failure.ToString();
-                    crash.Data["error_code"] = outcome.Error?.Code;
                     // Both logs in full, as the process-log.txt attachment. A death of that kind
                     // writes nothing to stderr, and the session log is the only place the adapter
                     // it selected is named; truncating either to fit inline in Data is what leaves
                     // these reports unactionable.
                     SentryConfig.AttachProcessLog(crash, ("error", outcome.Error?.Message),
                         ("stderr", outcome.StderrTail), ("capture.log", captureLog));
-                    SentryConfig.CaptureHandled(crash, "capture.process-crash");
+                    SentryConfig.CaptureHandled(crash, "capture.process-crash", SentryConfig.HelperOutcomeTags(outcome));
 
                     await NiceDialog.ShowNoticeAsync(null, NiceDialogIcon.Error,
                         $"The screen capture tool exited unexpectedly ({outcome.Describe()})." +
