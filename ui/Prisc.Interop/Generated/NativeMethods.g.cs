@@ -1200,6 +1200,23 @@ namespace Prisc.Interop
         internal static extern int prisc_system_animations_enabled(byte* out_enabled);
 
         /// <summary>
+        ///  Where the system saves screenshots, as an absolute path in a mode 1 string in `out_path` (free
+        ///  with `prisc_string_free`). Windows: the Screenshots known folder (`FOLDERID_Screenshots`, where
+        ///  Win+PrtScn and the Snipping Tool save), wherever the user or OneDrive moved it, answered even
+        ///  when the folder does not exist yet. macOS: the `location` the Screenshot app saves to
+        ///  (`com.apple.screencapture`), with a leading `~` expanded, or the Desktop when it was never
+        ///  changed. The empty string with `PRISC_S_NONE` on a platform with no such folder.
+        ///
+        ///  Status: `PRISC_OK`; `PRISC_S_NONE` on a platform with no screenshots folder (or a macOS
+        ///  without a home directory); `PRISC_E_INVALID_ARG` for a null `out_path`; `PRISC_E_OS` with the
+        ///  HRESULT when Windows could not resolve the known folder.
+        ///
+        ///  Thread: any thread.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_system_screenshots_folder", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_system_screenshots_folder(PriscString* out_path);
+
+        /// <summary>
         ///  Writes the ABI fingerprint of this build to `out_hash`: a 64-bit FNV-1a over every export
         ///  signature, `#[repr(C)]` struct and `#[repr]` enum in `src/ffi` and the hotkey key table
         ///  (README E1). The C# loader calls this through `NativeLibrary.TryGetExport` before any

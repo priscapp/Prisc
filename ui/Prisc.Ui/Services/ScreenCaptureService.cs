@@ -609,6 +609,12 @@ namespace Prisc.UI
                 {
                     // the legacy C# shell named sessions after the capture callback fired.
                     session.Name = "Screenshot";
+
+                    // every capture that leaves an image passes here (the overlay's actions, and a
+                    // scrolling capture once its driver has written the session), so this is the one
+                    // place "Save a copy of every screenshot" needs (issue #186).
+                    ScreenshotCopy.SaveIfEnabled(session);
+
                     return new CaptureResult { Action = ParseSessionAction(action), Session = session };
                 }
 

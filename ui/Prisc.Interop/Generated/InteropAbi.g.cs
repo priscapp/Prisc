@@ -8,6 +8,6 @@ namespace Prisc.Interop
     /// The loader refuses a library whose <c>prisc_interop_abi_hash</c> differs.</summary>
     internal static class InteropAbi
     {
-        public const ulong Hash = 0x37C7C4B4B17A69ABUL;
+        public const ulong Hash = 0x1419298670569344UL;
     }
 }

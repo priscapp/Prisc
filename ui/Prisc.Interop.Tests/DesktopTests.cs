@@ -5,9 +5,10 @@ using Xunit;
 
 namespace Prisc.Interop.Tests
 {
-    /// <summary>The desktop family (screens, pixels, idle time, the animation preference): the
-    /// struct layouts Rust pins, and one success, one failure and one round trip through the public
-    /// wrappers. Every export here is any-thread, so xunit's pool threads are as good as any.</summary>
+    /// <summary>The desktop family (screens, pixels, idle time, the animation preference, the
+    /// screenshots folder): the struct layouts Rust pins, and one success, one failure and one round
+    /// trip through the public wrappers. Every export here is any-thread, so xunit's pool threads are
+    /// as good as any.</summary>
     public sealed class DesktopTests
     {
         [Fact]
@@ -207,6 +208,17 @@ namespace Prisc.Interop.Tests
             bool enabled = SystemPreferences.AnimationsEnabled();
             if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
                 Assert.True(enabled);
+        }
+
+        [Fact]
+        public void The_screenshots_folder_is_absolute_where_the_os_has_one()
+        {
+            InteropTestGate.Require();
+            string? folder = SystemPreferences.ScreenshotsFolder();
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                Assert.True(System.IO.Path.IsPathFullyQualified(folder!), folder);
+            else
+                Assert.Null(folder);
         }
     }
 }

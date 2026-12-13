@@ -229,7 +229,7 @@ C#) gives "stale bindings: run cargo codegen" at load instead of undefined behav
 
 ## Exports by area
 
-94 exports. Each area's C# wrapper is `ui/Prisc.Interop/<Area>.cs`.
+95 exports. Each area's C# wrapper is `ui/Prisc.Interop/<Area>.cs`.
 
 Every export has a production caller except two that exist for tests, kept on purpose:
 `prisc_interop_selftest` (the boundary self-test the C# and probe suites drive) and
@@ -241,7 +241,7 @@ the crate's own tests.
 | Area (`src/ffi/`) | Exports | |
 |---|---|---|
 | infra: `version`, `error`, `string`, `log`, `selftest` | 7 | version and ABI hash, last error, string free, log sink, the boundary self-test |
-| `screens`, `pixels`, `idle`, `system`, `cursor` | 11 | the monitor list, screen grab and pixel read, idle time, animation preference, cursor position (screens and grab: prisc_desktop) |
+| `screens`, `pixels`, `idle`, `system`, `cursor` | 12 | the monitor list, screen grab and pixel read, idle time, animation preference, screenshots folder, cursor position (screens and grab: prisc_desktop) |
 | `window` | 11 | overlay setup, click-through, capture exclusion, foreground, bounds, the foreground watch |
 | `ipc`, `process` | 6 | the stdout guard, the kill-on-close job, the foreground grant, FFmpeg preparation, package identity, the unpackaged launch through Explorer (prisc_platform) |
 | `package` | 3 | the current user's MSIX packages through PackageManager (Windows): a package's registered version, registering one with an external location, removing one; deployments wait with a deadline and cancel past it |
