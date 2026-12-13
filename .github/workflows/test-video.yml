@@ -99,7 +99,13 @@ jobs:
           zip="recorder-artifact/recorder-${{ matrix.rid }}.zip"
           if [ -f "$zip" ]; then
             mkdir -p recorder
-            unzip -q "$zip" -d recorder
+            # unzip keeps the macOS execute bits; the Windows image dropped it from Git Bash in
+            # 20261207, so Windows falls back to Expand-Archive (no modes to keep there).
+            if command -v unzip >/dev/null; then
+              unzip -q "$zip" -d recorder
+            else
+              pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$zip' -DestinationPath recorder"
+            fi
           fi
           exe="recorder/prisc_recorder${{ matrix.exe }}"
           if [ -f "$exe" ]; then
