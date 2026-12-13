@@ -40,7 +40,7 @@ use prisc_ipc::catalog::capture::{self as wire, CaptureResult, Event};
 use prisc_ipc::catalog::ErrorCode;
 use prisc_ipc::Inbound;
 
-use app::CycleAction;
+use app::{App, CycleAction};
 use telemetry::startup::Prologue;
 
 fn main() {
@@ -53,6 +53,16 @@ fn main() {
     // `hello` before anything else, with stdout claimed: from here on only the
     // protocol channel reaches the pipe.
     protocol::init(prisc_ipc::open::<Event>("prisc_capture"));
+    // Every exit is a raw one, after the exit hooks (the Sentry flush). A
+    // normal exit unloads every DLL, and a GPU driver that faults in its
+    // detach turns an exit 0 that already reported `done` into a crash. The
+    // quit path also exits from its own thread while the overlay may be inside
+    // the driver on the main thread. Nothing is lost by it: protocol lines are
+    // flushed per emit, capture.log is line-buffered and closed before the
+    // terminal, the session files are written synchronously by the action, and
+    // the clipboard is unaffected (see capture_output: Windows owns the data
+    // once it is set; on macOS neither exit runs AppKit's termination).
+    prisc_ipc::lifetime::set_exit_fn(prisc_ipc::lifetime::exit_now);
     // This is a process-lifetime scheduling posture. Standby spends its idle
     // time blocked in the event loop, so retaining it does not consume CPU and
     // avoids changing priority around every capture cycle.
@@ -90,7 +100,7 @@ fn main() {
             .clone()
             .expect("standby creates a session");
         logger.begin_session(&session_dir);
-        let result = run_cycle(args.clone(), t_start, Prologue::default(), &mut event_loop);
+        let (result, app) = run_cycle(args.clone(), t_start, Prologue::default(), &mut event_loop);
         logger.end_session();
         if let Err(err) = result {
             fatal(ErrorCode::Failed, err);
@@ -98,6 +108,9 @@ fn main() {
         protocol::out().emit(&Event::CaptureFinished {
             dir: session_dir.to_string_lossy().into_owned(),
         });
+        // Torn down only once the shell has the session: a driver fault in
+        // here must not take a capture the user already finished with it.
+        drop(app);
         args.session_dir = None;
         args.capture_mode = settings::CaptureMode::Region;
         args.video = false;
@@ -151,7 +164,12 @@ fn one_shot(
         ..Prologue::default()
     };
     prologue.sentry_ready = process_start.elapsed();
-    let result = run_cycle(args, process_start, prologue, event_loop);
+    // `_app` is never dropped: every arm below exits the process, so the
+    // overlay's windows, GPU devices and render workers are never torn down.
+    // That teardown is where a one-shot that had already copied its image
+    // died before saying `done` (CLOWD-2), and the shell showed an error for a
+    // capture that had worked.
+    let (result, _app) = run_cycle(args, process_start, prologue, event_loop);
     logger.end_session();
     match result {
         Ok(CycleAction::Canceled) => finish(CaptureResult::Cancelled, None),
@@ -178,12 +196,38 @@ fn fatal(code: ErrorCode, err: anyhow::Error) -> ! {
     protocol::out().fatal(code, format!("{err:#}"))
 }
 
+/// Runs one capture cycle. The cycle's `App` (its windows, GPU devices and
+/// render workers) comes back alive next to the outcome, so the caller reports
+/// the outcome to the shell before any of it is torn down.
 fn run_cycle(
+    args: settings::CliArgs,
+    t_start: Instant,
+    prologue: Prologue,
+    event_loop: &mut winit::event_loop::EventLoop<()>,
+) -> (anyhow::Result<CycleAction>, Option<App>) {
+    let mut app = match start_cycle(args, t_start, prologue, event_loop) {
+        Ok(app) => app,
+        Err(err) => return (Err(err), None),
+    };
+    use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
+    if let Err(err) = event_loop.run_app_on_demand(&mut app) {
+        return (Err(err.into()), Some(app));
+    }
+    // A failure detected inside the event loop (the screenshot deadline)
+    // exits the loop cleanly and parks its error here — surface it so the
+    // shell still sees a non-zero exit, as it did when the wait was a
+    // blocking `?` in CaptureSession::new.
+    let result = app.fatal_result().map(|()| app.finished());
+    (result, Some(app))
+}
+
+/// Everything up to the event loop: the slow setup and the overlay's `App`.
+fn start_cycle(
     args: settings::CliArgs,
     t_start: Instant,
     mut prologue: Prologue,
     event_loop: &mut winit::event_loop::EventLoop<()>,
-) -> anyhow::Result<CycleAction> {
+) -> anyhow::Result<App> {
     // Before any window exists, so the cycle cannot end without knowing who to
     // hand foreground rights back to.
     system::SystemInterop::set_shell_pid(args.shell_pid);
@@ -225,18 +269,9 @@ fn run_cycle(
     timings.mark_event_loop_built();
 
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = session.into_app();
+    let app = session.into_app();
     timings.mark_run_app_entered();
-    use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
-    event_loop.run_app_on_demand(&mut app)?;
-    // A failure detected inside the event loop (the screenshot deadline)
-    // exits the loop cleanly and parks its error here — surface it so the
-    // shell still sees a non-zero exit, as it did when the wait was a
-    // blocking `?` in CaptureSession::new.
-    let fatal = app.fatal_result();
-    let finished = app.finished();
-    drop(app);
-    fatal.map(|()| finished)
+    Ok(app)
 }
 
 fn build_event_loop() -> anyhow::Result<winit::event_loop::EventLoop<()>> {
