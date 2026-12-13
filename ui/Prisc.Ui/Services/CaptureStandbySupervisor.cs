@@ -261,8 +261,10 @@ namespace Prisc.UI
                 {
                     failures++;
                     Debug.WriteLine("Standby capturer failed: " + ex);
-                    ex.Data["consecutive_failures"] = failures;
-                    SentryConfig.CaptureHandled(ex, "capture.standby-supervisor");
+                    SentryConfig.CaptureHandled(ex, "capture.standby-supervisor",
+                        ("exit_code", HelperExitCodes.Format((ex as HelperStartException)?.ExitCode)),
+                        ("helper_failure", (ex as HelperStartException)?.Failure.ToString()),
+                        ("consecutive_failures", failures.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 }
                 finally
                 {
@@ -419,18 +421,18 @@ namespace Prisc.UI
 
         private static void ReportCrash(HelperOutcome<CaptureEvent> outcome, int failures, string captureLog)
         {
+            // the specifics go in tags, searchable, and never in the message, so every capturer
+            // death stays one issue
             var crash = new InvalidOperationException(failures >= MaxConsecutiveFailures
                 ? "Standby capturer disabled after consecutive crashes"
                 : "Standby capturer exited unexpectedly");
-            crash.Data["exit_code"] = outcome.ExitCode;
-            crash.Data["failure"] = outcome.Failure.ToString();
-            crash.Data["error_code"] = outcome.Error?.Code;
-            crash.Data["consecutive_failures"] = failures;
             SentryConfig.AttachProcessLog(crash, ("error", outcome.Error?.Message), ("stderr", outcome.StderrTail),
                 ("capture.log", captureLog));
             SentryConfig.CaptureHandled(crash, failures >= MaxConsecutiveFailures
-                ? "capture.standby-consecutive-crashes"
-                : "capture.standby-process-crash");
+                    ? "capture.standby-consecutive-crashes"
+                    : "capture.standby-process-crash",
+                [.. SentryConfig.HelperOutcomeTags(outcome),
+                    ("consecutive_failures", failures.ToString(System.Globalization.CultureInfo.InvariantCulture))]);
         }
 
         public void Dispose()

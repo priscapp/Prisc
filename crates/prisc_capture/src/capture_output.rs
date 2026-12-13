@@ -255,15 +255,37 @@ pub fn save_to_file_with_peek(
         }
     };
 
-    let img: image::RgbaImage = image::ImageBuffer::from_raw(width, height, rgba).expect("buffer size matches");
-
-    if let Err(e) = img.save_with_format(&path, format) {
+    if let Err(e) = write_image(&path, format, rgba, width, height) {
         log::error!("save: failed to write {:?}: {e}", path);
         ActionResult::Failed(format!("Failed to save file: {e}"))
     } else {
         log::info!("saved {}x{} image to {:?}", width, height, path);
         ActionResult::Success
     }
+}
+
+/// Encodes straight-alpha RGBA to `path` as `format`.
+///
+/// JPEG has no alpha channel, and the `image` encoder refuses RGBA outright rather than dropping
+/// it, so a JPEG is flattened onto white first. Flattened rather than stripped: the extract is not
+/// always opaque (a picked window's rounded corners are cut into the alpha), and stripping would
+/// put back whatever desktop pixels sit under those corners.
+fn write_image(path: &std::path::Path, format: image::ImageFormat, rgba: Vec<u8>, width: u32, height: u32) -> image::ImageResult<()> {
+    let img: image::RgbaImage = image::ImageBuffer::from_raw(width, height, rgba).expect("buffer size matches");
+    match format {
+        image::ImageFormat::Jpeg => flatten_onto_white(&img).save_with_format(path, format),
+        _ => img.save_with_format(path, format),
+    }
+}
+
+fn flatten_onto_white(img: &image::RgbaImage) -> image::RgbImage {
+    image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let [r, g, b, a] = img.get_pixel(x, y).0;
+        let a = a as u32;
+        // straight alpha: c·a + 255·(1−a), rounded
+        let over_white = |c: u8| ((c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+        image::Rgb([over_white(r), over_white(g), over_white(b)])
+    })
 }
 
 #[cfg(test)]
@@ -334,5 +356,36 @@ mod tests {
         // left here is a guard against a runaway retry loop, so the ceiling is set at
         // roughly 5x the intended backoff rather than just above it.
         assert!(elapsed < Duration::from_millis(1200), "backed off too much: {elapsed:?}");
+    }
+
+    /// Every .jpg save used to fail: the JPEG encoder rejects RGBA8. Includes a transparent
+    /// pixel, as a picked window's rounded corner produces.
+    #[test]
+    fn write_image_saves_rgba_as_jpeg() {
+        let dir = std::env::temp_dir().join(format!("prisc_capture_jpeg_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["shot.jpg", "shot.png"] {
+            let path = dir.join(name);
+            let format = image::ImageFormat::from_path(&path).unwrap();
+            let rgba = vec![
+                255, 0, 0, 255, //
+                0, 255, 0, 255, //
+                0, 0, 255, 255, //
+                10, 20, 30, 0,
+            ];
+            write_image(&path, format, rgba, 2, 2).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let decoded = image::open(&path).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (2, 2), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flatten_onto_white_composites_by_alpha() {
+        let img = image::RgbaImage::from_raw(3, 1, vec![10, 20, 30, 255, 10, 20, 30, 0, 0, 0, 0, 128]).unwrap();
+        let flat = flatten_onto_white(&img);
+        assert_eq!(flat.get_pixel(0, 0).0, [10, 20, 30]);
+        assert_eq!(flat.get_pixel(1, 0).0, [255, 255, 255]);
+        assert_eq!(flat.get_pixel(2, 0).0, [127, 127, 127]);
     }
 }
