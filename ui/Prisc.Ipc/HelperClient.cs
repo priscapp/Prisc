@@ -192,7 +192,7 @@ namespace Prisc.Ipc
                 // exited (or ended) before hello: a specific exit-code failure if there is one
                 var outcome = await client.Completion.ConfigureAwait(false);
                 var kind = outcome.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed
-                    or HelperFailure.InferenceUnavailable
+                    or HelperFailure.InferenceUnavailable or HelperFailure.SessionEnded
                     ? outcome.Failure
                     : HelperFailure.StartFailed;
                 failure = client.Log.Attach(new HelperStartException(kind,
@@ -643,6 +643,7 @@ namespace Prisc.Ipc
                 HelperExit.NoScreenPermission => HelperFailure.NoScreenPermission,
                 HelperExit.CaptureFailed => HelperFailure.CaptureFailed,
                 HelperExit.InferenceUnavailable => HelperFailure.InferenceUnavailable,
+                HelperExitCodes.DllInitFailedLogoff => HelperFailure.SessionEnded,
                 _ => HelperFailure.Crashed,
             };
         }

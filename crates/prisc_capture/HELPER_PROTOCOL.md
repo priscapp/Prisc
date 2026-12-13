@@ -802,7 +802,10 @@ Behaviour:
   2. Terminal non-error event → `None`.
   3. Fatal `error` → `FatalError`.
   4. No terminal: exit code 3 → `NoScreenPermission`, 4 → `CaptureFailed`,
-     7 → `InferenceUnavailable`, anything else (0 included, `StopAsync` or not) → `Crashed`.
+     7 → `InferenceUnavailable`, 0xC000026B (`STATUS_DLL_INIT_FAILED_LOGOFF`, a process created
+     while the session is logging off; `HelperExitCodes.DllInitFailedLogoff`) → `SessionEnded`,
+     anything else (0 included, `StopAsync` or not) → `Crashed`. `StartAsync` keeps
+     `SessionEnded` (like the other exit-code failures) instead of folding it into `StartFailed`.
 - **Send**: serializes with `spec.Encode` and writes one line under a lock; an `IOException`
   (child gone) returns false and marks stdin closed.
 

@@ -124,7 +124,9 @@ namespace Prisc.UI
                 {
                     // exited before hello: the same mapping as a run that ended without a terminal
                     outcome = new HelperOutcome<Prisc.Ipc.CaptureEvent>(null, ex.ExitCode,
-                        ex.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed ? ex.Failure : HelperFailure.Crashed,
+                        ex.Failure is HelperFailure.NoScreenPermission or HelperFailure.CaptureFailed or HelperFailure.SessionEnded
+                            ? ex.Failure
+                            : HelperFailure.Crashed,
                         ex.Data[SentryConfig.ProcessLogKey] as string ?? ex.Message);
                 }
 
@@ -140,6 +142,14 @@ namespace Prisc.UI
                     // launched from an .app bundle); grab it before the dir is deleted.
                     var captureLog = TryReadCaptureLog(sessionDir);
                     CaptureSessionDispatcher.DeleteSessionDir(sessionDir);
+
+                    // Windows refused to start it because the session is logging off: nothing to
+                    // report, and no dialog on the way out.
+                    if (outcome.Failure == HelperFailure.SessionEnded)
+                    {
+                        Debug.WriteLine($"Capture process not started, the session is ending: {outcome.Describe()}");
+                        return;
+                    }
 
                     // permission revoked between our preflight and the capturer's own check, or the
                     // capturer's TCC verdict differs from ours: either way it is not a crash.

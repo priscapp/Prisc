@@ -92,6 +92,25 @@ namespace Prisc.Ipc.Tests
             Assert.Equal(HelperExit.NoScreenPermission, ex.ExitCode);
         }
 
+        /// <summary>A (re)start during logoff dies in the loader; that is the session ending, not a
+        /// helper that failed to start (CLOWD-2V).</summary>
+        [Fact]
+        public async Task An_exit_before_hello_during_logoff_is_session_ended()
+        {
+            var child = new FakeChild();
+            var client = new HelperClient<CaptureEvent, CaptureCommand>(HelperSpecs.Capture, child.ToHelperChild(), null)
+            {
+                PumpDrainTimeout = Short,
+                KillWait = Short,
+                QuitGrace = Short,
+            };
+            child.Exit(HelperExitCodes.DllInitFailedLogoff);
+
+            var ex = await Assert.ThrowsAsync<HelperStartException>(() =>
+                HelperClient<CaptureEvent, CaptureCommand>.StartAsync(client, "prisc_capture", default).WaitAsync(Generous));
+            Assert.Equal(HelperFailure.SessionEnded, ex.Failure);
+        }
+
         [Theory]
         [InlineData(-1073741205, "0xC000026B")]
         [InlineData(-1073741819, "0xC0000005")]
@@ -281,6 +300,7 @@ namespace Prisc.Ipc.Tests
         [InlineData(HelperExit.NoScreenPermission, HelperFailure.NoScreenPermission)]
         [InlineData(HelperExit.CaptureFailed, HelperFailure.CaptureFailed)]
         [InlineData(HelperExit.InferenceUnavailable, HelperFailure.InferenceUnavailable)]
+        [InlineData(HelperExitCodes.DllInitFailedLogoff, HelperFailure.SessionEnded)]
         public async Task An_exit_without_a_terminal_maps_its_code(int exitCode, HelperFailure expected)
         {
             var (client, child) = await StartRecorderAsync();
