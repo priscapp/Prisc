@@ -1,6 +1,9 @@
+using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.IO;
 using Avalonia.Media;
+using Prisc.Interop;
 
 namespace Prisc.Config
 {
@@ -227,7 +230,77 @@ namespace Prisc.Config
             set => Set(ref _filenamePattern, value);
         }
 
+        /// <summary>
+        /// Whether every screenshot is also saved as a PNG in <see cref="ScreenshotCopyDirectory"/>
+        /// the moment it is captured, whatever the user then does with it (edit, copy, upload, save
+        /// elsewhere), so that folder keeps a record of every screenshot ever taken (issue #186).
+        /// The copy is the capture as taken: later edits in the editor do not touch it. Off by
+        /// default: it writes a file outside Prisc's own data on every capture.
+        /// </summary>
+        [Category("Saving")]
+        [DisplayName("Save a copy of every screenshot")]
+        [Description("Also save every screenshot as a PNG in the copy directory as soon as it is taken.")]
+        public bool SaveScreenshotCopy
+        {
+            get => _saveScreenshotCopy;
+            set => Set(ref _saveScreenshotCopy, value);
+        }
+
+        /// <summary>
+        /// Where <see cref="SaveScreenshotCopy"/> puts its copies, named by
+        /// <see cref="FilenamePattern"/>. Starts as the system screenshots folder
+        /// (<see cref="DefaultScreenshotCopyDirectory"/>); a blank or unusable folder falls back to
+        /// it at capture time. The name ends in "Directory" so the settings page gives it a Browse
+        /// button.
+        /// </summary>
+        [Category("Saving")]
+        [DisplayName("Copy directory")]
+        [Description("Where screenshot copies are saved, falling back to your system screenshots folder.")]
+        [DisabledWhen(nameof(SaveScreenshotCopy), false)]
+        public string ScreenshotCopyDirectory
+        {
+            get => _screenshotCopyDirectory;
+            set => Set(ref _screenshotCopyDirectory, value);
+        }
+
+        /// <summary>
+        /// The system screenshots folder: Windows' Screenshots known folder (where Win+PrtScn and the
+        /// Snipping Tool save, OneDrive redirection included), the macOS Screenshot app's save
+        /// location. Falls back to Pictures/Screenshots when the platform has none or prisc_interop
+        /// cannot answer (it is not loaded in the settings tests). Resolved once per process.
+        /// </summary>
+        public static string DefaultScreenshotCopyDirectory => _defaultScreenshotCopyDirectory.Value;
+
+        private static readonly Lazy<string> _defaultScreenshotCopyDirectory = new(ResolveDefaultScreenshotCopyDirectory);
+
+        private static string ResolveDefaultScreenshotCopyDirectory()
+        {
+            try
+            {
+                var system = SystemPreferences.ScreenshotsFolder();
+                if (!String.IsNullOrWhiteSpace(system))
+                    return system;
+            }
+            catch (Exception ex) when (ex is InteropException or InteropUnavailableException)
+            {
+                System.Diagnostics.Debug.WriteLine("System screenshots folder unavailable: " + ex.Message);
+            }
+
+            var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (String.IsNullOrWhiteSpace(pictures))
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (String.IsNullOrWhiteSpace(home))
+                    return null;
+                pictures = Path.Combine(home, "Pictures");
+            }
+
+            return Path.Combine(pictures, "Screenshots");
+        }
+
         private string _filenamePattern = DefaultFilenamePattern;
+        private bool _saveScreenshotCopy = false;
+        private string _screenshotCopyDirectory = DefaultScreenshotCopyDirectory;
         private bool _keepCapturerWarm = true;
         private bool _screenshotWithCursor = false;
         private bool _detectWindows = true;
