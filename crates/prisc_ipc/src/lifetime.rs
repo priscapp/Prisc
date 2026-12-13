@@ -168,8 +168,32 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn install(on_quit: impl Fn(QuitReason) + Send + Sync + 'static, grace: Duration) {
     GLOBAL.set_on_quit(Arc::new(on_quit), grace);
     static SIGNALS: Once = Once::new();
-    SIGNALS.call_once(signals::install);
+    SIGNALS.call_once(|| {
+        signals::install();
+        shut_down_after_the_shell();
+    });
 }
+
+/// Windows: puts the helper last in the session's shutdown order (HELPER_PROTOCOL.md §3.3). At
+/// logoff or shutdown Windows ends the session's processes one at a time, from the highest
+/// shutdown level down, and every app starts at 0x280. At 0x100, the bottom of the range for apps
+/// that should be shut down last, a helper is ended only after the shell, which by then has
+/// either heard WM_QUERYENDSESSION and stopped its helpers or been ended itself. Without this,
+/// Windows often killed the standby capturer first; the shell saw a helper die for no reason,
+/// reported it as a crash (CLOWD-1P), and restarted it into a session that refused it
+/// (0xC000026B, CLOWD-2V).
+#[cfg(windows)]
+fn shut_down_after_the_shell() {
+    use windows::Win32::System::Threading::SetProcessShutdownParameters;
+
+    const LAST_APP_LEVEL: u32 = 0x100;
+    if let Err(e) = unsafe { SetProcessShutdownParameters(LAST_APP_LEVEL, 0) } {
+        crate::log!("prisc_ipc: could not set the shutdown order: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn shut_down_after_the_shell() {}
 
 /// Fires the quit path. The first call runs `on_quit` and arms the timer; later calls no-op.
 pub fn trigger(reason: QuitReason) {
