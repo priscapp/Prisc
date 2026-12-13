@@ -182,6 +182,18 @@ namespace Prisc.UI
                     return;
                 }
 
+                // `done` arrived, so the capture worked and is the user's, whatever the exit code
+                // says. A nonzero one is the process dying on its way out (the capturer exits raw
+                // right after `done`, so what is left to fail is little more than the telemetry
+                // flush): still worth knowing about, but not worth an error dialog.
+                if (outcome.ExitCode is int exitCode && exitCode != HelperExit.Ok)
+                {
+                    Debug.WriteLine($"Capture process crashed after finishing: {outcome.Describe()}");
+                    var late = new InvalidOperationException("Capture process crashed after finishing");
+                    SentryConfig.AttachProcessLog(late, ("stderr", outcome.StderrTail), ("capture.log", TryReadCaptureLog(sessionDir)));
+                    SentryConfig.CaptureHandled(late, "capture.process-crash-after-done", SentryConfig.HelperOutcomeTags(outcome));
+                }
+
                 await DispatchCaptureResultAsync(CaptureSessionDispatcher.ProcessFinishedSession(sessionDir));
             }
             catch (Exception ex)
