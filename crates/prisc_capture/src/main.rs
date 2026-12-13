@@ -53,16 +53,6 @@ fn main() {
     // `hello` before anything else, with stdout claimed: from here on only the
     // protocol channel reaches the pipe.
     protocol::init(prisc_ipc::open::<Event>("prisc_capture"));
-    // Every exit is a raw one, after the exit hooks (the Sentry flush). A
-    // normal exit unloads every DLL, and a GPU driver that faults in its
-    // detach turns an exit 0 that already reported `done` into a crash. The
-    // quit path also exits from its own thread while the overlay may be inside
-    // the driver on the main thread. Nothing is lost by it: protocol lines are
-    // flushed per emit, capture.log is line-buffered and closed before the
-    // terminal, the session files are written synchronously by the action, and
-    // the clipboard is unaffected (see capture_output: Windows owns the data
-    // once it is set; on macOS neither exit runs AppKit's termination).
-    prisc_ipc::lifetime::set_exit_fn(prisc_ipc::lifetime::exit_now);
     // This is a process-lifetime scheduling posture. Standby spends its idle
     // time blocked in the event loop, so retaining it does not consume CPU and
     // avoids changing priority around every capture cycle.
@@ -101,6 +91,9 @@ fn main() {
             .expect("standby creates a session");
         logger.begin_session(&session_dir);
         let (result, app) = run_cycle(args.clone(), t_start, Prologue::default(), &mut event_loop);
+        // Standby lives on, so it tears the cycle down before reporting it:
+        // `capture_finished` must still mean ready for the next one.
+        drop(app);
         logger.end_session();
         if let Err(err) = result {
             fatal(ErrorCode::Failed, err);
@@ -108,9 +101,6 @@ fn main() {
         protocol::out().emit(&Event::CaptureFinished {
             dir: session_dir.to_string_lossy().into_owned(),
         });
-        // Torn down only once the shell has the session: a driver fault in
-        // here must not take a capture the user already finished with it.
-        drop(app);
         args.session_dir = None;
         args.capture_mode = settings::CaptureMode::Region;
         args.video = false;
@@ -127,6 +117,13 @@ fn one_shot(
     logger: Arc<cycle_logger::CycleLogger>,
     event_loop: &mut winit::event_loop::EventLoop<()>,
 ) -> ! {
+    // A raw exit (after the exit hooks, so Sentry still flushes): the process
+    // ends without unloading its DLLs, GPU drivers included. Nothing is
+    // waiting on that: protocol lines flush per emit, capture.log is
+    // line-buffered, and the clipboard and session files are complete once the
+    // action returns. The quit path also exits from its own thread while the
+    // overlay may be inside the driver.
+    prisc_ipc::lifetime::set_exit_fn(prisc_ipc::lifetime::exit_now);
     // The overlay owns the main thread, so the quit path cannot wait for it:
     // it ends the process from a thread of its own, with the session unwritten
     // (an overlay closed underneath the user is a cancel).
