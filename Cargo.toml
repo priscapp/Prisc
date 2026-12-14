@@ -98,12 +98,12 @@ bytemuck = "1"
 # curated faces, skrifa (the same version epaint shapes with) checks a face parses and whether
 # the bundled Cascadia already covers a page.
 fontdb = { version = "0.24", default-features = false, features = ["memmap"] }
-skrifa = "0.44"
+skrifa = "0.49"
 # Immediate-mode UI (layout, widgets, text) for the capture overlay; painted through gxi.
-egui = { version = "0.37", default-features = false, features = ["bytemuck"] }
+egui = { version = "0.38", default-features = false, features = ["bytemuck"] }
 # SVG rasterisation into egui textures (resvg under the hood) and live plots for the debug panel.
-egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
-egui_plot = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+egui_plot = "0.39"
 arboard = "3.6"
 rfd = { version = "0.18", default-features = false }
 xdialog = "4.1"
@@ -119,7 +119,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 # build-time shader precompilation (crates/prisc_capture/build.rs): WGSL to HLSL on
 # Windows, WGSL to MSL source on macOS. Build time only; never in a binary.
-naga = "30.0"
+naga = "31.0"
 libloading = "0.9"
 # rustls keeps every target off OpenSSL/schannel, and debug-images/log/anyhow are what make the reports symbolicated and readable.
 sentry = { version = "0.49", default-features = false, features = [

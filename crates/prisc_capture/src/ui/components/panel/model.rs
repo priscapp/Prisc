@@ -634,7 +634,7 @@ mod tests {
         for svg in assets::ALL {
             let image = egui_extras::image::load_svg_bytes_with_size(svg.bytes, exact(ICON_PX), &Default::default())
                 .unwrap_or_else(|err| panic!("{} failed to rasterise: {err}", svg.uri));
-            assert_eq!(image.size, [ICON_PX as usize; 2], "{}", svg.uri);
+            assert_eq!(image.resolution(), [ICON_PX as usize; 2], "{}", svg.uri);
         }
     }
 
@@ -665,7 +665,7 @@ mod tests {
                 let meta = meta
                     .meta(texture.id)
                     .expect("the loader allocated the texture");
-                assert_eq!(meta.size, [px as usize; 2], "{} at {dpi}", svg.uri);
+                assert_eq!(meta.resolution, [px as usize; 2], "{} at {dpi}", svg.uri);
             }
         }
     }
@@ -1038,8 +1038,8 @@ mod tests {
     fn prisc_logo_parses() {
         let image = egui_extras::image::load_svg_bytes_with_size(assets::PRISC_LOGO.bytes, exact(ICON_PX), &Default::default())
             .expect("prisc-logo.svg failed to rasterise");
-        assert_eq!(image.size, [ICON_PX as usize; 2]);
-        assert_eq!(image.source_size, egui::vec2(16.0, 16.0));
+        assert_eq!(image.resolution(), [ICON_PX as usize; 2]);
+        assert_eq!(image.source_size(), egui::vec2(16.0, 16.0));
     }
 
     #[test]

@@ -84,7 +84,7 @@ fn compile_shaders(manifest_dir: &str) {
     }
 }
 
-/// SM 5.0 set for the D3D11 backend. naga 30's HLSL backend has no classic
+/// SM 5.0 set for the D3D11 backend. naga 31's HLSL backend has no classic
 /// sampler-register mode — it unconditionally emits a 2048-entry sampler
 /// heap plus a StructuredBuffer of sampler indices (register-space syntax
 /// FXC rejects below SM 5.1) — so the generated HLSL is deterministically
@@ -246,6 +246,8 @@ fn generate_hlsl(
 
     let pipeline_options = hlsl::PipelineOptions {
         entry_point: Some((stage, entry_name.to_string())),
+        // Every D3D11 swap chain and texture is single-sampled (SampleDesc.Count = 1).
+        multisampled: false,
     };
 
     let mut source = String::new();

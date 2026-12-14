@@ -1005,7 +1005,7 @@ mod tests {
                 .iter()
                 .map(|p| match &p.primitive {
                     egui::epaint::Primitive::Mesh(m) => m.vertices.len(),
-                    egui::epaint::Primitive::Callback(_) => 0,
+                    egui::epaint::Primitive::Callback(_) | egui::epaint::Primitive::Clear(_) => 0,
                 })
                 .sum()
         })
