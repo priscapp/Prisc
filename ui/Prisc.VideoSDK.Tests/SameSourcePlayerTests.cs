@@ -550,8 +550,11 @@ namespace Prisc.VideoSDK.Tests
             Eventually(player, () =>
             {
                 requests = ComposeOnce(player, project, cache, surface, out _);
+                // the shared last lane lands too: its frame is one of its two clips' — waiting
+                // only for the lanes below it raced that lane's own seek on a loaded runner
                 return requests.Count == StreamLanes.MaxLanes + 1
-                    && requests.Take(StreamLanes.MaxLanes - 1).All(r => Math.Abs(r.Pts - r.Requested) <= OneFrame);
+                    && requests.Take(StreamLanes.MaxLanes - 1).All(r => Math.Abs(r.Pts - r.Requested) <= OneFrame)
+                    && requests.Skip(StreamLanes.MaxLanes - 1).Any(r => Math.Abs(r.Pts - r.Requested) <= OneFrame);
             }, () => "the composer's requests: " + string.Join(", ", requests ?? new()));
 
             Assert.Equal(new[] { 0, 1, 2, StreamLanes.MaxLanes - 1, StreamLanes.MaxLanes - 1 }, requests.Select(r => r.Lane));
