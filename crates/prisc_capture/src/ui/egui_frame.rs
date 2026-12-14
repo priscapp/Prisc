@@ -105,7 +105,7 @@ impl TextureShadow {
                 for row in 0..src.height() {
                     let from = row * src.width();
                     let to = (y + row) * img.width() + x;
-                    img.pixels[to..to + src.width()].copy_from_slice(&src.pixels[from..from + src.width()]);
+                    img.pixels_mut()[to..to + src.width()].copy_from_slice(&src.pixels()[from..from + src.width()]);
                 }
                 dst.options = d.options;
                 true
@@ -167,7 +167,7 @@ mod tests {
         let (id, img) = &snap.textures[0];
         assert_eq!(*id, ID);
         assert_eq!((img.pixels.width(), img.pixels.height()), (4, 3));
-        assert_eq!(img.pixels.pixels[0], Color32::RED);
+        assert_eq!(img.pixels.pixels()[0], Color32::RED);
     }
 
     #[test]
@@ -181,7 +181,7 @@ mod tests {
             for x in 0..4 {
                 let inside = (1..3).contains(&x) && (1..3).contains(&y);
                 let want = if inside { Color32::WHITE } else { Color32::BLACK };
-                assert_eq!(img.pixels[y * 4 + x], want, "at ({x}, {y})");
+                assert_eq!(img.pixels()[y * 4 + x], want, "at ({x}, {y})");
             }
         }
     }
@@ -206,7 +206,7 @@ mod tests {
         assert!(snap.textures[0]
             .1
             .pixels
-            .pixels
+            .pixels()
             .iter()
             .all(|p| *p == Color32::BLACK));
     }
@@ -241,7 +241,13 @@ mod tests {
         shadow.apply(&mut delta(vec![(ID, whole(2, 2, Color32::BLACK))], vec![]));
         let old = shadow.snapshot();
         shadow.apply(&mut delta(vec![(ID, partial([0, 0], 1, 1, Color32::WHITE))], vec![]));
-        assert_eq!(old.textures[0].1.pixels.pixels[0], Color32::BLACK);
-        assert_eq!(shadow.snapshot().textures[0].1.pixels.pixels[0], Color32::WHITE);
+        assert_eq!(old.textures[0].1.pixels.pixels()[0], Color32::BLACK);
+        assert_eq!(
+            shadow.snapshot().textures[0]
+                .1
+                .pixels
+                .pixels()[0],
+            Color32::WHITE
+        );
     }
 }
