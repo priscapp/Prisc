@@ -9,6 +9,11 @@ namespace Prisc.VideoSDK.Playback
     /// thread. Slots own preallocated AVFrames; the decode thread reserves a slot, moves the
     /// decoded frame's ref in, and commits with pts+serial; the present thread peeks the oldest
     /// committed slot, decides (present / drop / stale), and releases it.
+    ///
+    /// Each slot also owns a persistent CPU picture for hardware frames (see
+    /// <see cref="PooledDownloadTarget"/>): a GPU surface is downloaded straight into its slot's
+    /// buffer, which outlives <see cref="Release"/>, rather than into freshly allocated memory per
+    /// frame.
     /// </summary>
     internal sealed unsafe class FrameQueue : IDisposable
     {
@@ -20,6 +25,11 @@ namespace Prisc.VideoSDK.Playback
         private struct Slot
         {
             public AVFrame* Frame;
+
+            /// <summary>The slot's persistent download buffer (see
+            /// <see cref="PooledDownloadTarget"/>). <see cref="Frame"/> holds a reference to it
+            /// while a downloaded picture is queued; this frame keeps it across releases.</summary>
+            public AVFrame* Pool;
             public SlotState State;
             public long Sequence;
             public int Serial;
@@ -30,6 +40,7 @@ namespace Prisc.VideoSDK.Playback
         private readonly object _sync = new object();
         private readonly Slot[] _slots;
         private long _nextSequence;
+        private long _poolAllocations;
         private bool _stopped;
         private bool _disposed;
 
@@ -39,7 +50,8 @@ namespace Prisc.VideoSDK.Playback
             for (int i = 0; i < capacity; i++)
             {
                 _slots[i].Frame = ffmpeg.av_frame_alloc();
-                if (_slots[i].Frame == null)
+                _slots[i].Pool = ffmpeg.av_frame_alloc(); // the shell only; buffers on first use
+                if (_slots[i].Frame == null || _slots[i].Pool == null)
                     throw new OutOfMemoryException("av_frame_alloc failed");
             }
         }
@@ -84,6 +96,69 @@ namespace Prisc.VideoSDK.Playback
         }
 
         public AVFrame* GetFrame(int slot) => _slots[slot].Frame;
+
+        /// <summary>Times a slot's download buffer has been (re)allocated over the queue's
+        /// lifetime — diagnostic: steady playback of one stream allocates once per slot.</summary>
+        public long PoolAllocations => Interlocked.Read(ref _poolAllocations);
+
+        /// <summary>
+        /// The persistent CPU picture a hardware frame for the reserved <paramref name="slot"/> is
+        /// downloaded into (GitHub #187): <paramref name="width"/>x<paramref name="height"/> in
+        /// <paramref name="format"/> (the surface's NV12/P010 software format). The caller
+        /// transfers into it, then <c>av_frame_ref</c>s it into <see cref="GetFrame"/> and commits;
+        /// <see cref="Release"/> unrefs only that reference, so the buffer survives for the
+        /// slot's next frame. Measured on 1440p D3D11VA, downloading into fresh memory cost
+        /// 3.7-5.2 ms a frame against 2.4-3.0 ms into a reused buffer — presumably because a
+        /// fresh multi-megabyte allocation is new pages the OS has to fault in on the first
+        /// write, every frame.
+        ///
+        /// Allocated on first use and re-allocated when the size or format changes (a stream
+        /// switching resolution, a fallback decoder). Also re-allocated if anything still holds a
+        /// reference to the old buffer (it is not writable): the download must never overwrite a
+        /// picture someone may still read — nothing does today, as the slot's own reference is
+        /// dropped before the slot can be reserved again. Returns null when allocation fails.
+        /// Decode thread, with the slot reserved (Writing), so nothing else touches it.
+        /// </summary>
+        public AVFrame* PooledDownloadTarget(int slot, int width, int height, AVPixelFormat format)
+        {
+            var pool = _slots[slot].Pool;
+            bool fits = pool->buf[0] != null
+                        && pool->width == width && pool->height == height && pool->format == (int)format
+                        && ffmpeg.av_frame_is_writable(pool) != 0;
+            if (fits)
+                return pool;
+
+            ffmpeg.av_frame_unref(pool); // resets the fields, so set them after
+            pool->width = width;
+            pool->height = height;
+            pool->format = (int)format;
+            if (ffmpeg.av_frame_get_buffer(pool, 0) < 0)
+            {
+                ffmpeg.av_frame_unref(pool);
+                return null;
+            }
+
+            Interlocked.Increment(ref _poolAllocations);
+            return pool;
+        }
+
+        /// <summary>
+        /// Drops every slot's download buffer (see <see cref="PooledDownloadTarget"/>): the worker
+        /// will not download into them again — it fell back to software decoding, or found its
+        /// platform cannot transfer into a caller's buffer — and at 4K P010 they are ~100 MB a
+        /// queue. Only the queue's own reference goes: a committed frame still holding the
+        /// picture keeps it alive until released, so this is safe while frames are queued or
+        /// being presented. Decode thread (the only one that touches the buffers); a slot it has
+        /// reserved must not be using its buffer any more.
+        /// </summary>
+        public void ReleaseDownloadBuffers()
+        {
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (_slots[i].Pool != null)
+                    ffmpeg.av_frame_unref(_slots[i].Pool);
+            }
+        }
 
         public void Commit(int slot, int serial, long ptsTicks, bool eof)
         {
@@ -157,7 +232,40 @@ namespace Prisc.VideoSDK.Playback
             }
         }
 
-        /// <summary>Frees a peeked slot (unrefs the frame data).</summary>
+        /// <summary>
+        /// Whether a newer frame waits behind the peeked <paramref name="slot"/>: committed (not
+        /// mid-write), of the same serial (a pre-seek frame is not newer content, and a post-seek
+        /// one is the seek's business), and a real frame rather than the EOF marker. When one does,
+        /// <paramref name="ptsTicks"/> is the pts of the oldest such frame — the one that would be
+        /// presented next. The present thread asks this before dropping a late frame: only a
+        /// frame with a successor may be dropped, so the newest decoded picture always reaches the
+        /// screen however far behind decoding falls (GitHub #187).
+        /// </summary>
+        public bool HasNewerReady(int slot, out long ptsTicks)
+        {
+            lock (_sync)
+            {
+                ref var held = ref _slots[slot];
+                int best = -1;
+                long bestSeq = long.MaxValue;
+                for (int i = 0; i < _slots.Length; i++)
+                {
+                    ref var s = ref _slots[i];
+                    if (i != slot && s.State == SlotState.Ready && !s.Eof && s.Serial == held.Serial
+                        && s.Sequence > held.Sequence && s.Sequence < bestSeq)
+                    {
+                        bestSeq = s.Sequence;
+                        best = i;
+                    }
+                }
+
+                ptsTicks = best >= 0 ? _slots[best].PtsTicks : 0;
+                return best >= 0;
+            }
+        }
+
+        /// <summary>Frees a peeked slot (unrefs the frame data — for a downloaded hardware frame,
+        /// only the slot's reference: the download buffer itself stays for the next frame).</summary>
         public void Release(int slot)
         {
             lock (_sync)
@@ -220,6 +328,13 @@ namespace Prisc.VideoSDK.Playback
                         ffmpeg.av_frame_free(&f);
                         _slots[i].Frame = null;
                         _slots[i].State = SlotState.Free;
+                    }
+
+                    if (_slots[i].Pool != null)
+                    {
+                        var f = _slots[i].Pool;
+                        ffmpeg.av_frame_free(&f);
+                        _slots[i].Pool = null;
                     }
                 }
 

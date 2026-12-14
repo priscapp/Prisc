@@ -34,6 +34,19 @@ namespace Prisc.VideoSDK.Playback
         /// conversion-cost lever. 0 = never downscale.</summary>
         public int MaxPresentHeight { get; set; } = 1080;
 
+        /// <summary>
+        /// The most frames per wall second playback presents — the display's refresh rate, where
+        /// the host knows it. While playing, decoded frames beyond one per presentation interval
+        /// are discarded straight out of the decoder, before their GPU download and conversion
+        /// (see <see cref="PresentDecimator"/>), which is what lets a high-frame-rate recording
+        /// under a speed item or a fast <see cref="CompositionPlayer.PlaybackRate"/> keep up at
+        /// all: the display could not have shown those frames anyway. Paused stepping and seeks
+        /// still see every frame. 0 = no cap. Pass the rate as the platform reports it: an
+        /// integer-truncated one (59 for 59.94 Hz, as Windows reports it) is read as the standard
+        /// rate it stands for (see <see cref="PresentDecimator.GridFps"/>).
+        /// </summary>
+        public double MaxPresentFps { get; set; } = 60;
+
         /// <summary>Try d3d11va hardware decoding first, with automatic software fallback.</summary>
         public bool EnableHardwareDecode { get; set; } = true;
 

@@ -89,6 +89,10 @@ namespace Prisc.VideoSDK.Playback
         public void AttachQueue(int streamIndex, PacketQueue queue)
         {
             _queues[streamIndex] = queue;
+            // a consumer running low resumes reading at once instead of at the next poll (see
+            // PacketQueue.SetLowWater); half the read-ahead target leaves the reader that much
+            // slack to refill before the consumer can catch up with it
+            queue.SetLowWater(DemuxBudget.MinPacketsPerStream / 2, WakeReader);
             var list = new List<PacketQueue>(_queues.Values);
             var idx = new List<int>(_queues.Keys);
             _queueList = list.ToArray();
@@ -249,6 +253,22 @@ namespace Prisc.VideoSDK.Playback
             _serialAfterSeek = newSerial;
             _seekRequested = false;
             _seekDone.Set();
+        }
+
+        /// <summary>Ends the read loop's read-ahead pause early (any thread). A consumer can still
+        /// be draining its queue after the demuxer is gone, so a disposed reader ignores it.</summary>
+        private void WakeReader()
+        {
+            if (_disposed)
+                return;
+            try
+            {
+                _wake.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+                // raced Dispose: nothing left to wake
+            }
         }
 
         public void Stop()
