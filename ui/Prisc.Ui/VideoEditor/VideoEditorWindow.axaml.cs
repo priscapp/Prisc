@@ -932,12 +932,16 @@ namespace Prisc.UI.VideoEditor
             try
             {
                 // preview decodes at display resolution, not at output resolution (proxy
-                // behavior); the composer scales the rest of the way. The sidecar directory is
-                // where the denoise/matte files land (beside videoedit.json) — null under
-                // --video-edit, which plays every stream raw.
+                // behavior); the composer scales the rest of the way — and at display rate: frames
+                // beyond the monitor's refresh are discarded straight out of the decoder while
+                // playing, which is what keeps a high-fps recording under a speed item or a fast
+                // playback rate moving at all (GitHub #187). The sidecar directory is where the
+                // denoise/matte files land (beside videoedit.json) — null under --video-edit,
+                // which plays every stream raw.
                 await _player.OpenAsync(snapshot, new VideoOpenOptions
                 {
                     MaxPresentHeight = 1080,
+                    MaxPresentFps = PreviewRefreshRate(),
                     SidecarCacheDir = SidecarCacheDir,
                 });
             }
@@ -956,6 +960,25 @@ namespace Prisc.UI.VideoEditor
             HideStatus();
             UpdatePositionReadout(TimeSpan.Zero);
             UpdatePlayPauseButton();
+        }
+
+        /// <summary>
+        /// The refresh rate of the monitor under the editor's centre, the most frames per second
+        /// the preview can ever show; 60 when the platform will not say (0 from
+        /// <see cref="DesktopScreens"/>). Read once per player open: a window dragged to a
+        /// monitor of another rate keeps the old cap until the next open, which costs only
+        /// smoothness one way or a little decode work the other. <see cref="WindowBase.DesktopScaling"/>
+        /// takes the logical client size into the desktop space <see cref="Window.Position"/> is
+        /// in (physical px on Windows, points on macOS).
+        /// </summary>
+        private double PreviewRefreshRate()
+        {
+            double scale = DesktopScaling;
+            var centre = new PixelPoint(
+                Position.X + (int)(ClientSize.Width * scale / 2),
+                Position.Y + (int)(ClientSize.Height * scale / 2));
+            double hz = DesktopScreens.FromPoint(this, centre)?.RefreshRate ?? 0;
+            return hz > 0 ? hz : 60;
         }
 
         /// <summary>Where the AI sidecars live: beside <c>videoedit.json</c>, like the waveform

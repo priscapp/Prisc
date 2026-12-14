@@ -39,9 +39,11 @@ namespace Prisc.VideoSDK.Playback
         private readonly object _seekSync = new object();
         private TimeSpan _pendingSeekPos;
         private SeekMode _pendingSeekMode;
+        private bool _pendingSeekKeepsEnded; // a re-prime at the end leaves the player Ended
         private bool _hasPendingSeek;
         private bool _seekLoopActive;
         private Task _seekTask = Task.CompletedTask;
+        private Task _reprimeTask = Task.CompletedTask; // the seek loop running the last re-prime
 
         /// <param name="eventDispatcher">Marshals <see cref="PositionChanged"/> /
         /// <see cref="StateChanged"/> onto the UI thread (e.g. Dispatcher.UIThread.Post).
@@ -143,7 +145,8 @@ namespace Prisc.VideoSDK.Playback
                     _demuxer, streamIndex, queue, options, _clock,
                     trackIdx == 0 ? () => ScreenSink : () => WebcamSink,
                     () => _state == PlayerState.Playing,
-                    OnImmediatePresented);
+                    OnImmediatePresented,
+                    governor: DecodeGovernorSettings.Default); // source time is the clock's: the pts slope is exact
             }
 
             _videoWorkers = workers;
@@ -228,6 +231,32 @@ namespace Prisc.VideoSDK.Playback
             _audioSink?.Pause();
             SetState(PlayerState.Paused);
             WakeAllPresenters();
+            Reprime(keepEnded: false);
+        }
+
+        /// <summary>Lands the tracks on the frame at the stopped playhead when playback thinned
+        /// what they showed (decimation, or the decode governor's tiers): paused, the present
+        /// threads hold their last frame, which can then be a slot or a skimmed GOP behind
+        /// <see cref="Position"/>. See <c>CompositionPlayer.Reprime</c>.</summary>
+        private void Reprime(bool keepEnded)
+        {
+            bool sparse = false;
+            foreach (var w in _videoWorkers)
+                sparse |= w.QueueSparse;
+            if (!sparse || Info == null)
+                return;
+
+            lock (_seekSync)
+            {
+                if (_hasPendingSeek)
+                    return; // lands every track anyway
+
+                _pendingSeekPos = Position;
+                _pendingSeekMode = SeekMode.Exact;
+                _pendingSeekKeepsEnded = keepEnded;
+                _hasPendingSeek = true;
+                _reprimeTask = EnsureSeekLoop();
+            }
         }
 
         public void SetSkipRanges(IReadOnlyList<TimeRange> ranges)
@@ -249,20 +278,26 @@ namespace Prisc.VideoSDK.Playback
             {
                 _pendingSeekPos = position;
                 _pendingSeekMode = mode;
+                _pendingSeekKeepsEnded = false;
                 _hasPendingSeek = true;
-
-                if (!_seekLoopActive)
-                {
-                    _seekLoopActive = true;
-
-                    // its own thread, never a pool work item: a starved pool starts the loop
-                    // late, and until it runs a skip-range hop leaves the cut material playing.
-                    _seekTask = Task.Factory.StartNew(SeekLoop, CancellationToken.None,
-                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                }
-
-                return _seekTask;
+                return EnsureSeekLoop();
             }
+        }
+
+        /// <summary>Caller holds <see cref="_seekSync"/>.</summary>
+        private Task EnsureSeekLoop()
+        {
+            if (!_seekLoopActive)
+            {
+                _seekLoopActive = true;
+
+                // its own thread, never a pool work item: a starved pool starts the loop
+                // late, and until it runs a skip-range hop leaves the cut material playing.
+                _seekTask = Task.Factory.StartNew(SeekLoop, CancellationToken.None,
+                    TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }
+
+            return _seekTask;
         }
 
         /// <summary>Drains coalesced seek requests: a fast drag collapses to "latest wins".</summary>
@@ -272,6 +307,7 @@ namespace Prisc.VideoSDK.Playback
             {
                 TimeSpan pos;
                 SeekMode mode;
+                bool keepEnded;
                 lock (_seekSync)
                 {
                     if (!_hasPendingSeek || _disposed)
@@ -282,12 +318,13 @@ namespace Prisc.VideoSDK.Playback
 
                     pos = _pendingSeekPos;
                     mode = _pendingSeekMode;
+                    keepEnded = _pendingSeekKeepsEnded;
                     _hasPendingSeek = false;
                 }
 
                 try
                 {
-                    DoSeek(pos, mode);
+                    DoSeek(pos, mode, keepEnded);
                 }
                 catch
                 {
@@ -296,9 +333,9 @@ namespace Prisc.VideoSDK.Playback
             }
         }
 
-        private void DoSeek(TimeSpan target, SeekMode mode)
+        private void DoSeek(TimeSpan target, SeekMode mode, bool keepEnded = false)
         {
-            if (_state == PlayerState.Ended)
+            if (_state == PlayerState.Ended && !keepEnded)
                 SetState(PlayerState.Paused);
 
             // 1. tell every worker what to do once packets of the new generation arrive.
@@ -346,6 +383,20 @@ namespace Prisc.VideoSDK.Playback
                 await SeekAsync(target, SeekMode.Exact);
                 return;
             }
+
+            // after playback a track's queue holds only the frames presentation-slot decimation
+            // kept, so its next queued frame may be several source frames on; an exact seek at
+            // the playhead re-primes it densely first (see CompositionPlayer.StepFrameAsync) —
+            // usually the one the pause already started.
+            var reprime = _reprimeTask;
+            if (!reprime.IsCompleted)
+                await reprime;
+
+            bool sparse = false;
+            foreach (var w in _videoWorkers)
+                sparse |= w.QueueSparse;
+            if (sparse)
+                await SeekAsync(Position, SeekMode.Exact);
 
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             screen.RequestStep(tcs, pts =>
@@ -410,6 +461,7 @@ namespace Prisc.VideoSDK.Playback
                     _clock.Stop();
                     _audioSink?.Pause();
                     SetState(PlayerState.Ended);
+                    Reprime(keepEnded: true); // a thinned run may end short of the last frame
                 }
 
                 RaisePositionChanged();

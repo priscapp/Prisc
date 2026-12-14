@@ -108,9 +108,24 @@ namespace Prisc.VideoSDK.Playback
         private TimeSpan _pendingSeekPos;
         private SeekMode _pendingSeekMode;
         private bool _pendingSeamHop;
+        private bool _pendingSeekKeepsEnded; // a re-prime at the end leaves the player Ended
         private bool _hasPendingSeek;
         private bool _seekLoopActive;
         private Task _seekTask = Task.CompletedTask;
+        private Task _reprimeTask = Task.CompletedTask; // the seek loop running the last re-prime
+
+        /// <summary>Wakes a seek loop holding a Fast seek back (see <see cref="FastSeekFrameOwed"/>):
+        /// set when a pipe presents a seek's frame, and when a new seek is queued. Deliberately
+        /// never disposed, like <see cref="_tickStop"/>: a seek queued after Dispose still reaches
+        /// <see cref="EnsureSeekLoop"/>, which sets it, and a seek loop that is still parked in
+        /// its wait when Dispose runs leaves only once it wakes — either would fault on a
+        /// disposed event. Nothing reads its <c>WaitHandle</c>, so it never allocates a kernel
+        /// event and there is nothing for Dispose to release.</summary>
+        private readonly ManualResetEventSlim _seekLoopWake = new ManualResetEventSlim(false);
+
+        /// <summary><see cref="System.Diagnostics.Stopwatch"/> timestamp of the last seek the loop ran, when that was
+        /// a Fast one; 0 otherwise. Seek-loop thread (one at a time).</summary>
+        private long _fastSeekStamp;
 
         // update coalescing — a changed stream set rebuilds pipelines on a background task
         // (mirroring how OpenAsync offloads OpenCore); overlapping updates coalesce, latest
@@ -237,6 +252,21 @@ namespace Prisc.VideoSDK.Playback
             return seeks;
         }
 
+        /// <summary>Test/diagnostic: GPU→CPU downloads by the video pipeline of a stream's lane
+        /// for the current pipeline set, its matte pipe included (see
+        /// <see cref="VideoDecodeWorker.DownloadsTotal"/>).</summary>
+        internal long VideoDownloadCount(LaneKey key)
+        {
+            long downloads = 0;
+            foreach (var pipe in _pipelines?.AllVideo ?? Array.Empty<VideoPipe>())
+            {
+                if (pipe.Key == key)
+                    downloads += pipe.Worker.DownloadsTotal;
+            }
+
+            return downloads;
+        }
+
         /// <summary>Test/diagnostic: whether the video pipeline of a stream's lane has read its file
         /// to the end.</summary>
         internal bool VideoDemuxAtEof(LaneKey key)
@@ -249,6 +279,45 @@ namespace Prisc.VideoSDK.Playback
 
             return false;
         }
+
+        /// <summary>Test/diagnostic: when set before <see cref="OpenAsync"/> (or before a
+        /// rebuild), every video pipe built afterwards reports each frame it commits to its frame
+        /// queue (<c>Presented == false</c> — what decimation kept) and each frame it hands to its
+        /// sink (<c>Presented == true</c>). Invoked on decode/present threads; must not block.</summary>
+        internal Action<PipeFrameEvent> FrameProbe { get; set; }
+
+        /// <summary>One <see cref="FrameProbe"/> observation: the lane, whether it is the lane's
+        /// person-matte pipe, committed vs presented, the source pts, and a
+        /// <see cref="System.Diagnostics.Stopwatch"/> timestamp.</summary>
+        internal readonly record struct PipeFrameEvent(LaneKey Key, bool Mask, bool Presented, long PtsTicks, long Stamp);
+
+        /// <summary>Test/diagnostic: the decode-governor thresholds every parent (non-matte) video
+        /// pipe built afterwards runs with (see <see cref="DecodeGovernor"/>); null builds them
+        /// ungoverned. Set before <see cref="OpenAsync"/> (or before a rebuild).</summary>
+        internal DecodeGovernorSettings GovernorSettings { get; set; } = DecodeGovernorSettings.Default;
+
+        /// <summary>Test/diagnostic: the lone-keyframe decode probe handed to every parent pipe
+        /// built afterwards (see <see cref="VideoDecodeWorker.KeyOnlyProbe"/>).</summary>
+        internal Action<long, long> KeyOnlyProbe { get; set; }
+
+        /// <summary>Test/diagnostic: the packet probe handed to every video pipe built afterwards,
+        /// matte pipes included (see <see cref="VideoDecodeWorker.PacketProbe"/>).</summary>
+        internal Action<long, bool, bool> PacketProbe { get; set; }
+
+        /// <summary>Test/diagnostic: when set before <see cref="OpenAsync"/> (or before a
+        /// rebuild), every video pipe built afterwards, matte pipes included, reports each frame
+        /// its decoder puts out — before decimation or a seek's discard judges it, so a frame the
+        /// decoder skipped (non-reference skipping, a keyframe skim) never shows here
+        /// (<see cref="VideoDecodeWorker.DecodeProbe"/>; <c>Presented</c> is always false).
+        /// Decode threads; blocking it stands in for a slow decoder.</summary>
+        internal Action<PipeFrameEvent> DecodeProbe { get; set; }
+
+        /// <summary>The longest a queued Fast seek waits for the previous Fast seek's frame (see
+        /// <see cref="FastSeekFrameOwed"/>). Generous: one keyframe decode of 4K footage on a slow
+        /// laptop is well inside it, and anything slower could not scrub anyway. It bounds what a
+        /// seek that never presents (a pipe with nothing to decode there) costs the next one.
+        /// Test/diagnostic setter.</summary>
+        internal TimeSpan FastSeekFrameBudget { get; set; } = TimeSpan.FromMilliseconds(500);
 
         public event EventHandler PositionChanged;
         public event EventHandler<PlayerState> StateChanged;
@@ -304,8 +373,10 @@ namespace Prisc.VideoSDK.Playback
         public const double MaxPlaybackRate = 8.0;
 
         /// <summary>
-        /// Playback speed, 1 = realtime. Video paces against the (now rate-scaled) clock and
-        /// drops frames it can no longer present in time; audio is linearly resampled by the mix
+        /// Playback speed, 1 = realtime. Video paces against the (now rate-scaled) clock in wall
+        /// time, presents at most <see cref="VideoOpenOptions.MaxPresentFps"/> frames a wall
+        /// second (the rest are discarded straight out of the decoder) and skips a late frame
+        /// only for a newer one that is already due; audio is linearly resampled by the mix
         /// worker, so it keeps playing with its pitch shifted — no time stretching. Changing the
         /// rate re-bases the audio mapping through a seek at the current position, so it costs
         /// the same hiccup as a seek; the position itself never jumps.
@@ -479,7 +550,7 @@ namespace Prisc.VideoSDK.Playback
                         throw;
                     }
 
-                    var pipe = AddVideoPipe(key, demuxer, key.StreamIndex, pipes);
+                    var pipe = AddVideoPipe(key, demuxer, key.StreamIndex, pipes, mask: false);
                     _frameSource.RegisterStream(key, pipe.Sink);
                     if (map.PrimaryVideo == key)
                         set.Primary = pipe;
@@ -525,7 +596,7 @@ namespace Prisc.VideoSDK.Playback
         /// <summary>Builds one decode pipeline over an opened demuxer, which it now owns. The pipe
         /// joins <paramref name="pipes"/> BEFORE its decoder opens, so a failure part-way through
         /// the build leaves everything reachable for the caller's cleanup.</summary>
-        private VideoPipe AddVideoPipe(LaneKey key, Demuxer demuxer, int streamIndex, List<VideoPipe> pipes)
+        private VideoPipe AddVideoPipe(LaneKey key, Demuxer demuxer, int streamIndex, List<VideoPipe> pipes, bool mask)
         {
             var queue = new PacketQueue(32);
             demuxer.AttachQueue(streamIndex, queue);
@@ -533,12 +604,32 @@ namespace Prisc.VideoSDK.Playback
             var pipe = new VideoPipe { Key = key, Demuxer = demuxer, Queue = queue, Sink = sink };
             pipes.Add(pipe);
 
+            // the load governor thins by this pipe's own decode cost, which a matte pipe does not
+            // share — it would keep different frames from its parent (see BuildMattePipe)
             pipe.Worker = new VideoDecodeWorker(
                 demuxer, streamIndex, queue, _options, _clock,
                 () => sink,
                 () => IsPipePlaying(key),
                 OnImmediatePresented,
-                srcPts => MapVideoPtsToClock(key, srcPts));
+                srcPts => MapVideoPtsToClock(key, srcPts),
+                governor: mask ? null : GovernorSettings,
+                sourceSlopeAtPlayhead: mask ? null : () => SourceSlopeAtPlayhead(key));
+            if (FrameProbe is { } probe)
+            {
+                pipe.Worker.FrameProbe = (presented, pts) =>
+                    probe(new PipeFrameEvent(key, mask, presented, pts, System.Diagnostics.Stopwatch.GetTimestamp()));
+            }
+
+            if (DecodeProbe is { } decodeProbe)
+            {
+                pipe.Worker.DecodeProbe = pts =>
+                    decodeProbe(new PipeFrameEvent(key, mask, false, pts, System.Diagnostics.Stopwatch.GetTimestamp()));
+            }
+
+            if (!mask)
+                pipe.Worker.KeyOnlyProbe = KeyOnlyProbe;
+            pipe.Worker.PacketProbe = PacketProbe;
+
             Interlocked.Increment(ref _decoderOpens);
             return pipe;
         }
@@ -562,6 +653,27 @@ namespace Prisc.VideoSDK.Playback
         /// (<see cref="PlaybackFrameSource.RegisterMaskStream"/>). A sidecar that is missing,
         /// stale or fails to open simply means no mask: the effect degrades in the composer,
         /// never here.
+        ///
+        /// Frame thinning while playing (GitHub #187) keeps the two in step only as far as it is a
+        /// function of the pts: presentation-slot decimation (<see cref="PresentDecimator"/>)
+        /// decides from the frame's pts, the shared mapping and the clock rate alone, so the frame
+        /// and its matte keep the same frames. Anything that thins by the pipe's own load — how
+        /// far its decoder lags, which packets it can afford to decode — would not: a matte pipe
+        /// decodes a different (tiny, gray) stream at a different cost and would thin
+        /// differently, putting a matte under the wrong frame. Load-driven thinning (the
+        /// <see cref="DecodeGovernor"/>, which skips non-reference frames or skims keyframes when
+        /// the demanded source rate is high or the parent falls behind) therefore runs on the
+        /// parent pipe only, never here: the matte keeps every slot's frame through decimation
+        /// alone. The cost is accepted and bounded: while the parent is thinned, the first frame
+        /// of a slot may be one it skipped, so it keeps a neighbouring frame where the matte keeps
+        /// the skipped one, and the composer pairs the newest frame of each (hold-last) — the mask
+        /// sits a source frame off the picture under non-reference skipping (a 180 fps clip from
+        /// 1x up: one 180th of a second), and up to a GOP off under a keyframe skim. A degraded
+        /// preview, never a frozen one, and back in step as soon as the parent decodes in full
+        /// again — and whenever playback stops, since a pause or the end re-primes both pipes
+        /// with an exact seek (see <see cref="Reprime"/>). The present thread's late-frame drops
+        /// are per pipe too, but each pipe still shows its newest due frame, so both converge on
+        /// the same pts whenever both keep up.
         /// </summary>
         private void BuildMattePipe(Source source, LaneKey key, List<VideoPipe> pipes)
         {
@@ -580,7 +692,7 @@ namespace Prisc.VideoSDK.Playback
                 return; // a corrupt sidecar is a missing matte, not a failed open
             }
 
-            _frameSource.RegisterMaskStream(key, AddVideoPipe(key, demuxer, 0, pipes).Sink);
+            _frameSource.RegisterMaskStream(key, AddVideoPipe(key, demuxer, 0, pipes, mask: true).Sink);
         }
 
         // ------------------------------------------------------------------------- live editing
@@ -740,7 +852,7 @@ namespace Prisc.VideoSDK.Playback
             var pos = Position;
             bool wasPlaying = _state == PlayerState.Playing;
             if (wasPlaying)
-                Pause();
+                PauseCore(reprime: false); // the rebuild lands the position with its own seek
             if (_state == PlayerState.Ended)
                 SetState(PlayerState.Paused);
 
@@ -810,7 +922,9 @@ namespace Prisc.VideoSDK.Playback
             WakeAllPresenters();
         }
 
-        public void Pause()
+        public void Pause() => PauseCore(reprime: true);
+
+        private void PauseCore(bool reprime)
         {
             if (_state != PlayerState.Playing)
                 return;
@@ -819,6 +933,46 @@ namespace Prisc.VideoSDK.Playback
             _pipelines?.AudioSink?.Pause();
             SetState(PlayerState.Paused);
             WakeAllPresenters();
+            if (reprime)
+                Reprime(keepEnded: false);
+        }
+
+        /// <summary>
+        /// Lands every pipe on the frame at the stopped playhead when playback thinned what it
+        /// showed. Paused (or ended), the present threads hold whatever they presented last, and
+        /// with thinning that can be well behind <see cref="Position"/> — one presentation slot
+        /// under decimation (several source frames of a 240 fps clip, ten under a 10x speed item),
+        /// the decoder's lag under non-reference skipping, up to a GOP under a keyframe skim —
+        /// while the playhead, the readout and the cursor/keystroke overlays, which are analytic,
+        /// sit at the true instant. An edit made at the playhead (a split, an overlay placed, a
+        /// zoom target picked) would be judged against the wrong picture, a back-step from a
+        /// picture more than a frame stale would move it forward, and a person matte would stay a
+        /// frame (or a GOP) off its picture for as long as the player rests. An exact seek at the
+        /// playhead fixes all of it: paused, it decodes every frame, so it lands the true frame,
+        /// and its dense queue is what a frame step walks next (see <see cref="StepFrameAsync"/>).
+        /// It also leaves a decoder a keyframe skim flushed in a clean state. Only when a pipe was
+        /// thinned (<see cref="VideoDecodeWorker.QueueSparse"/>): a clip at or under the display
+        /// rate, played in full, never pays it. A seek already queued lands every pipe anyway and
+        /// wins; a later one (a scrub's first Fast seek right after its pause) supersedes this.
+        /// </summary>
+        private void Reprime(bool keepEnded)
+        {
+            var set = _pipelines;
+            if (set == null || _map == null || !AnyQueueSparse(set))
+                return;
+
+            lock (_seekSync)
+            {
+                if (_hasPendingSeek && !_pendingSeamHop)
+                    return;
+
+                _pendingSeekPos = Position;
+                _pendingSeekMode = SeekMode.Exact;
+                _pendingSeamHop = false;
+                _pendingSeekKeepsEnded = keepEnded;
+                _hasPendingSeek = true;
+                _reprimeTask = EnsureSeekLoop();
+            }
         }
 
         /// <summary>Seek in timeline time; concurrent calls coalesce (last position wins).</summary>
@@ -838,6 +992,7 @@ namespace Prisc.VideoSDK.Playback
                 _pendingSeekPos = position;
                 _pendingSeekMode = mode;
                 _pendingSeamHop = false;
+                _pendingSeekKeepsEnded = false;
                 _hasPendingSeek = true;
                 return EnsureSeekLoop();
             }
@@ -863,6 +1018,9 @@ namespace Prisc.VideoSDK.Playback
         /// <summary>Caller holds <see cref="_seekSync"/>.</summary>
         private Task EnsureSeekLoop()
         {
+            // a loop holding a Fast seek back re-reads what is queued: an Exact seek (a scrub's
+            // release, a re-prime) or a hop must not wait behind it
+            _seekLoopWake.Set();
             if (!_seekLoopActive)
             {
                 _seekLoopActive = true;
@@ -883,7 +1041,8 @@ namespace Prisc.VideoSDK.Playback
             {
                 TimeSpan pos;
                 SeekMode mode;
-                bool seamHop;
+                bool seamHop, keepEnded;
+                TimeSpan hold;
                 lock (_seekSync)
                 {
                     if (!_hasPendingSeek || _disposed)
@@ -892,10 +1051,24 @@ namespace Prisc.VideoSDK.Playback
                         return;
                     }
 
+                    // reset before the check, so a frame presented between the two still wakes
+                    // the wait below
+                    _seekLoopWake.Reset();
+                    hold = !_pendingSeamHop && _pendingSeekMode == SeekMode.Fast ? FastSeekFrameOwed() : TimeSpan.Zero;
                     pos = _pendingSeekPos;
                     mode = _pendingSeekMode;
                     seamHop = _pendingSeamHop;
-                    _hasPendingSeek = false;
+                    keepEnded = _pendingSeekKeepsEnded;
+                    if (hold <= TimeSpan.Zero)
+                        _hasPendingSeek = false;
+                }
+
+                if (hold > TimeSpan.Zero)
+                {
+                    // left queued: whatever is newest once the frame is up (or the budget is
+                    // spent, or an Exact seek arrives) is what runs
+                    _seekLoopWake.Wait(hold);
+                    continue;
                 }
 
                 try
@@ -907,19 +1080,58 @@ namespace Prisc.VideoSDK.Playback
                         if (seamHop)
                             HopSeams();
                         else
-                            DoSeek(pos, mode);
+                            DoSeek(pos, mode, keepEnded);
                     }
                 }
                 catch
                 {
                     // a failed seek leaves the pipeline at its old position; not fatal.
                 }
+
+                Volatile.Write(ref _fastSeekStamp, !seamHop && mode == SeekMode.Fast ? System.Diagnostics.Stopwatch.GetTimestamp() : 0);
             }
         }
 
-        private void DoSeek(TimeSpan target, SeekMode mode)
+        /// <summary>
+        /// How much longer a queued Fast seek should wait (zero = run it now): while the last seek
+        /// the loop ran was a Fast one whose frame some pipe has yet to present, within
+        /// <see cref="FastSeekFrameBudget"/> of it. Scrubbing is a stream of Fast seeks, each
+        /// flushing the decoder and starting over at a keyframe. Run back to back, a seek that
+        /// needs longer to put its keyframe out than the drag takes to send the next one never
+        /// shows anything: every seek threw away the one before it, and the picture stood still
+        /// until the release. Two cores decoding a 3440x1440 recording put a keyframe out in
+        /// 40-80 ms (the decode, then the frame-threaded decoder's output delay) against the
+        /// timeline's 40 ms drag cadence — and when it lost that race the whole drag showed
+        /// nothing new, 300-700 ms behind the pointer. Held until the frame is up, the drag
+        /// coalesces to its newest position meanwhile (latest wins, as always), so the picture
+        /// trails the pointer by about one keyframe decode and is never still. A fast decoder never
+        /// waits: its frame is up before the next drag seek arrives. Only Fast follows Fast:
+        /// an Exact seek (a scrub's release, a click, a re-prime) and a seam hop go at once.
+        /// Caller holds <see cref="_seekSync"/>.
+        /// </summary>
+        private TimeSpan FastSeekFrameOwed()
         {
-            if (_state == PlayerState.Ended)
+            long stamp = Volatile.Read(ref _fastSeekStamp);
+            var set = _pipelines;
+            if (stamp == 0 || set == null)
+                return TimeSpan.Zero;
+
+            var left = FastSeekFrameBudget - System.Diagnostics.Stopwatch.GetElapsedTime(stamp);
+            if (left <= TimeSpan.Zero)
+                return TimeSpan.Zero;
+
+            foreach (var pipe in set.AllVideo)
+            {
+                if (pipe.Worker.ImmediatePending)
+                    return left;
+            }
+
+            return TimeSpan.Zero;
+        }
+
+        private void DoSeek(TimeSpan target, SeekMode mode, bool keepEnded = false)
+        {
+            if (_state == PlayerState.Ended && !keepEnded)
                 SetState(PlayerState.Paused);
 
             var set = _pipelines;
@@ -1004,17 +1216,42 @@ namespace Prisc.VideoSDK.Playback
             if (_state == PlayerState.Playing)
                 Pause();
 
-            long from = Position.Ticks;
-            var driver = StepDriver(set, _map, from);
-
             if (direction < 0)
             {
-                var target = Position - driver.Worker.FrameDuration;
+                var target = Position - StepDriver(set, _map, Position.Ticks).Worker.FrameDuration;
                 if (target < TimeSpan.Zero)
                     target = TimeSpan.Zero;
                 await SeekAsync(target, SeekMode.Exact);
                 return;
             }
+
+            // A forward step presents each pipe's next QUEUED frame. After playback those queues
+            // hold what presentation-slot decimation kept — a 240 fps clip at 60 Hz queues every
+            // fourth frame — so the step would jump several source frames. Re-prime first: an
+            // exact seek at the playhead lands the frame covering it and, decoding paused, queues
+            // every frame after it, so the step lands on the true next source frame. Only when a
+            // pipe was actually thinned: a clip at or under the presentation rate never pays it.
+            // The pause usually started that re-prime already (see Reprime); wait for it rather
+            // than seek twice.
+            var reprime = _reprimeTask;
+            if (!reprime.IsCompleted)
+            {
+                await reprime;
+                set = _pipelines;
+                if (_map == null || set?.Primary == null)
+                    return;
+            }
+
+            if (AnyQueueSparse(set))
+            {
+                await SeekAsync(Position, SeekMode.Exact);
+                set = _pipelines;
+                if (_map == null || set?.Primary == null)
+                    return;
+            }
+
+            long from = Position.Ticks;
+            var driver = StepDriver(set, _map, from);
 
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             driver.Worker.RequestStep(tcs, pts =>
@@ -1060,6 +1297,19 @@ namespace Prisc.VideoSDK.Playback
             }
         }
 
+        /// <summary>Whether any pipe's queued frames skip source frames (see
+        /// <see cref="VideoDecodeWorker.QueueSparse"/>).</summary>
+        private static bool AnyQueueSparse(PipelineSet set)
+        {
+            foreach (var pipe in set.AllVideo)
+            {
+                if (pipe.Worker.QueueSparse)
+                    return true;
+            }
+
+            return false;
+        }
+
         /// <summary>The pipe a frame step at the playhead maps through: the first with a clip there.
         /// Only that pipe's next frame says where the playhead goes, since a lane with nothing at
         /// the playhead holds a frame from somewhere else on the timeline. <see cref="PipelineSet.AllVideo"/>
@@ -1095,6 +1345,8 @@ namespace Prisc.VideoSDK.Playback
 
         private void OnImmediatePresented(VideoDecodeWorker worker, TimeSpan pts)
         {
+            _seekLoopWake.Set(); // a queued Fast seek may be waiting for this frame (see FastSeekFrameOwed)
+
             // the primary track's immediately-presented post-seek frame defines the position a
             // paused UI shows, mapped into timeline time.
             var set = _pipelines;
@@ -1198,6 +1450,10 @@ namespace Prisc.VideoSDK.Playback
                     _clock.Stop();
                     set?.AudioSink?.Pause();
                     SetState(PlayerState.Ended);
+
+                    // a thinned run ends on a frame up to a slot (or a skimmed GOP) short of the
+                    // last one: land the frame the timeline really ends on, as a pause would
+                    Reprime(keepEnded: true);
                 }
 
                 RaisePositionChanged();
@@ -1302,7 +1558,17 @@ namespace Prisc.VideoSDK.Playback
 
         /// <summary>Source pts → the clock's domain (project timeline, then through the warp):
         /// what the decode workers pace their presentation against. Asks for the timeline instant
-        /// nearest the playhead, which is where a frame of a repeated span belongs.</summary>
+        /// nearest the playhead, which is where a frame of a repeated span belongs.
+        ///
+        /// Called per frame on every pipe's present thread AND its decode thread (presentation-
+        /// slot decimation maps each decoded frame before deciding to keep it, and the decode
+        /// governor maps each keyframe packet to see whether a keyframe skim has caught up with
+        /// the playhead, and per packet the latest instant the next keyframe can have, to bound
+        /// how long a skim could hold the picture). Safe from both: it reads only immutable
+        /// snapshots (<see cref="_map"/>, <see cref="_warp"/>, each swapped whole by reference)
+        /// and <see cref="Position"/>, whose clock read is taken under the clock's own lock. A
+        /// swap between the two reads mixes one frame's map and warp generations at worst, which
+        /// only misjudges that one frame's timing.</summary>
         private long MapVideoPtsToClock(LaneKey key, long srcTicks)
         {
             var map = _map;
@@ -1310,6 +1576,35 @@ namespace Prisc.VideoSDK.Playback
                 ? sm.SourceToTimeline(srcTicks, Position.Ticks)
                 : srcTicks;
             return ProjectToClockTicks(tl);
+        }
+
+        /// <summary>
+        /// Source ticks the lane consumes per clock tick at the playhead: the covering clip's own
+        /// speed times the speed items' (the warp's project-per-output slope there). The decode
+        /// governor caps its pts-derived speed estimate with it — a slope read across a seam can
+        /// come out arbitrarily steep, this one cannot. NaN when nothing of the lane covers the
+        /// playhead (the lane's frames are pinned to a seam then, and the estimate ignores them);
+        /// 0 inside a freeze, which consumes no source. Decode thread; reads the same immutable
+        /// snapshots as <see cref="MapVideoPtsToClock"/>.
+        /// </summary>
+        private double SourceSlopeAtPlayhead(LaneKey key)
+        {
+            var map = _map;
+            if (map == null || !map.TryGetVideo(key, out var sm))
+                return double.NaN;
+
+            long project = Position.Ticks;
+            foreach (var seg in sm.Segments)
+            {
+                if (!seg.Covers(project))
+                    continue;
+                if (seg.Freeze)
+                    return 0;
+                var warp = _warp;
+                return seg.Speed * (warp is { IsIdentity: false } ? warp.SpeedAt(project) : 1.0);
+            }
+
+            return double.NaN;
         }
 
         private static long VideoSourceTarget(ProjectTimelineMap map, LaneKey key, long tlTicks)

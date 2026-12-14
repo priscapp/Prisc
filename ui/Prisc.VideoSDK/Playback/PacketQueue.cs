@@ -36,6 +36,8 @@ namespace Prisc.VideoSDK.Playback
         private bool _stopped;
         private bool _producerInterrupt;
         private bool _disposed;
+        private int _lowWaterMark = -1;
+        private Action _lowWater;
 
         public PacketQueue(int capacity = 32)
         {
@@ -115,11 +117,43 @@ namespace Prisc.VideoSDK.Playback
         }
 
         /// <summary>
+        /// Calls <paramref name="callback"/> (on the consuming thread, outside the queue's lock)
+        /// each time a <see cref="Get"/> leaves exactly <paramref name="mark"/> packets queued —
+        /// once per drain past the mark, not per packet. The demuxer uses it to resume reading
+        /// the moment a consumer runs low, rather than at its next poll: a consumer that drops
+        /// packets unsent (the decode governor's keyframe skim, GitHub #187) empties a stocked
+        /// queue in microseconds, and waiting out a ~15 ms timer tick for every refill capped
+        /// it at a couple of thousand packets a second — a 240 fps GOP skimmed in a third of a
+        /// second instead of at once.
+        /// </summary>
+        public void SetLowWater(int mark, Action callback)
+        {
+            lock (_sync)
+            {
+                _lowWaterMark = mark;
+                _lowWater = callback;
+            }
+        }
+
+        /// <summary>
         /// Blocks until a packet is available and moves its ref into <paramref name="packet"/>.
         /// Returns false when the queue is stopped. EOF entries return true with
         /// <paramref name="eof"/> set and no packet data.
         /// </summary>
         public bool Get(AVPacket* packet, out int serial, out bool eof)
+        {
+            Action lowWater = null;
+            try
+            {
+                return GetLocked(packet, out serial, out eof, ref lowWater);
+            }
+            finally
+            {
+                lowWater?.Invoke();
+            }
+        }
+
+        private bool GetLocked(AVPacket* packet, out int serial, out bool eof, ref Action lowWater)
         {
             lock (_sync)
             {
@@ -144,6 +178,8 @@ namespace Prisc.VideoSDK.Playback
 
                 _head = (_head + 1) % _slots.Length;
                 _count--;
+                if (_count == _lowWaterMark)
+                    lowWater = _lowWater;
                 Monitor.PulseAll(_sync);
                 return true;
             }
