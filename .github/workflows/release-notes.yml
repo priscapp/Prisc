@@ -118,9 +118,9 @@ jobs:
           cp "$RUNNER_TEMP/commits.txt" commits.txt
 
       - name: Install Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Install Codex
         run: npm install -g @openai/codex@latest
