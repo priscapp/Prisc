@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -1023,56 +1022,31 @@ namespace Prisc.VideoSDK.Tests.Performance
         }
 
         /// <summary>
-        /// A wait of a fraction of a millisecond that costs no CPU. Thread.Sleep cannot do it:
-        /// with no one raising the process's timer resolution (nothing in the engine or the test
-        /// host does) it rounds every sleep up to the ~15.6 ms system tick, which would charge a
-        /// 2 ms simulated decode as 15.6. A high-resolution waitable timer (Windows 10 1803+)
-        /// wakes within about half a millisecond; elsewhere this falls back to Thread.Sleep.
+        /// Charges a simulated GPU wait that costs no CPU. Thread.Sleep cannot wait a fraction of
+        /// a millisecond: with no one raising the process's timer resolution (nothing in the
+        /// engine or the test host does) it rounds every sleep up to the ~15.6 ms system tick,
+        /// which would charge a 2 ms simulated decode as 15.6. So the waits are owed per thread
+        /// and paid in one sleep once a tick's worth has built up; what a sleep overshoots is
+        /// credited against the next ones. The throughput the weak mode models comes out the
+        /// same; only its timing is lumpier, by up to a tick. Managed on purpose: hand-written
+        /// interop outside Prisc.Interop is not allowed under ui/ (tools/check-native-interop.sh).
         /// </summary>
         private static class PreciseWait
         {
-            private const uint CreateWaitableTimerHighResolution = 0x2;
-            private const uint TimerAllAccess = 0x1F0003;
+            private const long SleepQuantumTicks = 16 * TimeSpan.TicksPerMillisecond;
 
-            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-            private static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, string name, uint flags, uint access);
-
-            [DllImport("kernel32.dll", SetLastError = true)]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            private static extern bool SetWaitableTimer(IntPtr timer, ref long dueTime, int period, IntPtr completion, IntPtr arg,
-                [MarshalAs(UnmanagedType.Bool)] bool resume);
-
-            [DllImport("kernel32.dll")]
-            private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-
-            [DllImport("kernel32.dll")]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            private static extern bool CloseHandle(IntPtr handle);
+            [ThreadStatic]
+            private static long t_debtTicks;
 
             public static void For(long ticks)
             {
-                if (OperatingSystem.IsWindows())
-                {
-                    IntPtr timer = CreateWaitableTimerExW(IntPtr.Zero, null, CreateWaitableTimerHighResolution, TimerAllAccess);
-                    if (timer != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            long due = -ticks; // relative, in 100 ns units — a TimeSpan tick
-                            if (SetWaitableTimer(timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
-                            {
-                                WaitForSingleObject(timer, 0xFFFFFFFF);
-                                return;
-                            }
-                        }
-                        finally
-                        {
-                            CloseHandle(timer);
-                        }
-                    }
-                }
+                t_debtTicks += ticks;
+                if (t_debtTicks < SleepQuantumTicks)
+                    return;
 
-                Thread.Sleep(TimeSpan.FromTicks(ticks));
+                long start = Stopwatch.GetTimestamp();
+                Thread.Sleep(TimeSpan.FromTicks(t_debtTicks));
+                t_debtTicks -= Stopwatch.GetElapsedTime(start).Ticks;
             }
         }
 
