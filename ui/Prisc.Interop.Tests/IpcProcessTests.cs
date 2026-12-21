@@ -87,5 +87,16 @@ namespace Prisc.Interop.Tests
             var e = Assert.Throws<InteropException>(() => ProcessNative.PrepareFfmpegDirectory("a\0b"));
             Assert.Equal(InteropStatus.InvalidArg, e.Status);
         }
+
+        // Revealing a real file would open a window on the machine running the tests.
+        [Fact]
+        public void Revealing_a_missing_file_opens_nothing_and_a_relative_path_is_refused()
+        {
+            InteropTestGate.Require();
+            Assert.False(FileManager.Reveal(Path.Combine(Path.GetTempPath(), "prisc-reveal-no-such-file.mp4")));
+
+            var e = Assert.Throws<InteropException>(() => FileManager.Reveal("video.mp4"));
+            Assert.Equal(InteropStatus.InvalidArg, e.Status);
+        }
     }
 }

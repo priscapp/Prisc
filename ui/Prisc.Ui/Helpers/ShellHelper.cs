@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using Prisc.Interop;
 
 namespace Prisc.UI.Helpers
 {
@@ -8,35 +10,29 @@ namespace Prisc.UI.Helpers
     public static class ShellHelper
     {
         /// <summary>Reveals a file in the OS file manager with the file selected
-        /// (Explorer <c>/select</c> on Windows, Finder <c>open -R</c> on macOS). Falls back to
-        /// opening the containing directory where per-file selection is unsupported. All failures
-        /// are swallowed (logged) — revealing a file is never critical.</summary>
+        /// (<see cref="FileManager.Reveal"/>), in the window already open on its folder where the
+        /// file manager can do that. Returns at once: the work happens on a thread of its own, since
+        /// a busy Explorer or a network folder can take seconds. All failures are swallowed
+        /// (logged): revealing a file is never critical.</summary>
         public static void RevealFileInFolder(string path)
         {
             if (String.IsNullOrEmpty(path))
                 return;
 
+            var thread = new Thread(() => Reveal(path)) { IsBackground = true, Name = "reveal-file" };
+            // the shell's own objects are apartment threaded
+            if (OperatingSystem.IsWindows())
+                thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+
+        private static void Reveal(string path)
+        {
             try
             {
-                if (OperatingSystem.IsWindows())
-                {
-                    // explorer requires the "/select,<path>" comma form as a single raw argument;
-                    // ArgumentList would insert a space after the comma and break selection.
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
-                }
-                else if (OperatingSystem.IsMacOS())
-                {
-                    var psi = new ProcessStartInfo("open") { UseShellExecute = false };
-                    psi.ArgumentList.Add("-R");
-                    psi.ArgumentList.Add(path);
-                    Process.Start(psi);
-                }
-                else
-                {
-                    var dir = File.Exists(path) ? Path.GetDirectoryName(path) : path;
-                    if (!String.IsNullOrEmpty(dir))
-                        Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
-                }
+                // also normalizes the separators, which the Windows shell insists on
+                if (!FileManager.Reveal(Path.GetFullPath(path)))
+                    Debug.WriteLine("RevealFileInFolder: nothing exists at " + path);
             }
             catch (Exception ex)
             {

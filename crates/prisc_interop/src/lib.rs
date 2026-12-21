@@ -6,7 +6,7 @@
 //!   generates `ui/Prisc.Interop/Generated/NativeMethods.g.cs` (DllImports, structs, handles) and
 //!   `InteropTypes.g.cs` (the public C# enums); `cargo codegen` regenerates, `cargo test -p
 //!   prisc_codegen` fails when the bindings are stale or a crate rule is broken.
-//! - `src/platform/{windows,macos}`: the OS halves the exports call.
+//! - `src/platform/{windows,macos,linux}`: the OS halves the exports call.
 //! - `src/panic.rs`, `src/error.rs`, `src/util.rs`, `src/convert.rs`: the boundary machinery.
 //!
 //! README.md is the contract: export shape, status codes, types, string modes, handles,
