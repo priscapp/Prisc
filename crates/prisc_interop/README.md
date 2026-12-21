@@ -5,7 +5,7 @@ tests): a thin C ABI over the shared Rust crates (prisc_platform, prisc_desktop,
 prisc_ipc) plus the OS code that has no other Rust consumer. This file is the ABI contract.
 
 - `src/ffi/*.rs`: the exports, one file per area. Nothing else is part of the ABI.
-- `src/platform/{windows,macos}`: the OS halves the exports call.
+- `src/platform/{windows,macos,linux}`: the OS halves the exports call.
 - `src/panic.rs`, `src/error.rs`, `src/util.rs`, `src/convert.rs`: the boundary machinery.
 - `crates/prisc_codegen` generates the C# side from `src/ffi` (`cargo codegen`):
   `ui/Prisc.Interop/Generated/NativeMethods.g.cs` (DllImports, structs, handles, internal),
@@ -229,7 +229,7 @@ C#) gives "stale bindings: run cargo codegen" at load instead of undefined behav
 
 ## Exports by area
 
-95 exports. Each area's C# wrapper is `ui/Prisc.Interop/<Area>.cs`.
+96 exports. Each area's C# wrapper is `ui/Prisc.Interop/<Area>.cs`.
 
 Every export has a production caller except two that exist for tests, kept on purpose:
 `prisc_interop_selftest` (the boundary self-test the C# and probe suites drive) and
@@ -244,6 +244,7 @@ the crate's own tests.
 | `screens`, `pixels`, `idle`, `system`, `cursor` | 12 | the monitor list, screen grab and pixel read, idle time, animation preference, screenshots folder, cursor position (screens and grab: prisc_desktop) |
 | `window` | 11 | overlay setup, click-through, capture exclusion, foreground, bounds, the foreground watch |
 | `ipc`, `process` | 6 | the stdout guard, the kill-on-close job, the foreground grant, FFmpeg preparation, package identity, the unpackaged launch through Explorer (prisc_platform) |
+| `file_manager` | 1 | showing a file in its folder: Explorer (reusing an open window), Finder, or the Linux file manager over D-Bus |
 | `package` | 3 | the current user's MSIX packages through PackageManager (Windows): a package's registered version, registering one with an external location, removing one; deployments wait with a deadline and cancel past it |
 | `app`, `services`, `permissions` | 4 | activation policy, the NSServices provider, permission state and request (prisc_platform) |
 | `devices`, `audio_output`, `audio_input` | 10 | camera and audio device lists, CoreAudio output and microphone input |

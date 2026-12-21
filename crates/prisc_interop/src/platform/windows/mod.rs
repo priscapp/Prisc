@@ -2,6 +2,7 @@
 
 pub(crate) mod com;
 pub(crate) mod devices;
+pub(crate) mod file_manager;
 pub(crate) mod gpu;
 pub(crate) mod idle;
 pub(crate) mod package;
