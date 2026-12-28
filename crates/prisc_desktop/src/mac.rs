@@ -241,7 +241,7 @@ impl DisplayMode {
     /// Backing-store pixels per point (2.0 on a Retina panel), or `None`
     /// when the mode reports an empty size.
     pub fn backing_scale(&self) -> Option<f64> {
-        (self.pixel_width > 0 && self.width > 0).then(|| self.pixel_width as f64 / self.width as f64)
+        (self.pixel_width > 0 && self.width > 0).then_some(self.pixel_width as f64 / self.width as f64)
     }
 }
 
