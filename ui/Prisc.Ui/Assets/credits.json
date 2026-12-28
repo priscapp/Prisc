@@ -7,25 +7,25 @@
       "items": [
         {
           "name": "Avalonia",
-          "version": "12.2.1",
+          "version": "12.2.2",
           "license": "MIT",
           "url": "https://github.com/AvaloniaUI/Avalonia/"
         },
         {
           "name": "Avalonia.Desktop",
-          "version": "12.2.1",
+          "version": "12.2.2",
           "license": "MIT",
           "url": "https://github.com/AvaloniaUI/Avalonia/"
         },
         {
           "name": "Avalonia.Skia",
-          "version": "12.2.1",
+          "version": "12.2.2",
           "license": "MIT",
           "url": "https://github.com/AvaloniaUI/Avalonia/"
         },
         {
           "name": "AWSSDK.S3",
-          "version": "4.1.4",
+          "version": "4.1.100.2",
           "license": "Apache-2.0",
           "url": "https://github.com/aws/aws-sdk-net/"
         },
@@ -55,7 +55,7 @@
         },
         {
           "name": "Meziantou.Framework.ResxSourceGenerator",
-          "version": "2.0.6",
+          "version": "2.0.7",
           "license": "MIT",
           "url": "https://github.com/meziantou/Meziantou.Framework"
         },
@@ -67,31 +67,31 @@
         },
         {
           "name": "Microsoft.Extensions.Configuration",
-          "version": "11.0.0",
+          "version": "11.0.1",
           "license": "MIT",
           "url": "https://github.com/dotnet/dotnet"
         },
         {
           "name": "Microsoft.Extensions.Configuration.Binder",
-          "version": "11.0.0",
+          "version": "11.0.1",
           "license": "MIT",
           "url": "https://github.com/dotnet/dotnet"
         },
         {
           "name": "Microsoft.Extensions.Configuration.Json",
-          "version": "11.0.0",
+          "version": "11.0.1",
           "license": "MIT",
           "url": "https://github.com/dotnet/dotnet"
         },
         {
           "name": "NAudio.Wasapi",
-          "version": "3.3.0",
+          "version": "3.4.0",
           "license": "MIT",
           "url": "https://github.com/naudio/NAudio"
         },
         {
           "name": "Semi.Avalonia",
-          "version": "12.1.0.2",
+          "version": "12.2.0",
           "license": "MIT",
           "url": "https://github.com/irihitech/Semi.Avalonia"
         },
@@ -115,7 +115,7 @@
         },
         {
           "name": "YamlDotNet",
-          "version": "18.1.1",
+          "version": "18.1.2",
           "license": "MIT",
           "url": "https://github.com/aaubry/YamlDotNet"
         }
@@ -193,13 +193,13 @@
         },
         {
           "name": "egui",
-          "version": "0.38.0",
+          "version": "0.38.1",
           "license": "MIT OR Apache-2.0",
           "url": "https://github.com/emilk/egui"
         },
         {
           "name": "egui_extras",
-          "version": "0.38.0",
+          "version": "0.38.1",
           "license": "MIT OR Apache-2.0",
           "url": "https://github.com/emilk/egui"
         },
@@ -235,13 +235,13 @@
         },
         {
           "name": "libblur",
-          "version": "0.24.1",
+          "version": "0.24.4",
           "license": "Apache-2.0 OR BSD-3-Clause",
           "url": "https://github.com/awxkee/libblur.git"
         },
         {
           "name": "libc",
-          "version": "0.2.191",
+          "version": "0.2.192",
           "license": "MIT OR Apache-2.0",
           "url": "https://github.com/rust-lang/libc"
         },
@@ -451,7 +451,7 @@
         },
         {
           "name": "xdialog",
-          "version": "4.1.9",
+          "version": "4.1.11",
           "license": "MIT",
           "url": "https://github.com/velopack/xdialog"
         }
