@@ -2,7 +2,7 @@
 # Installs the RUNTIME packages the Linux bundle needs on Debian/Ubuntu (no
 # -dev packages, no FFmpeg), plus what verify-bundle.sh needs to run it
 # headless (Xvfb and Mesa's software renderer). Used by CI's portability
-# check on stock ubuntu-22.04 / ubuntu-24.04 runners; it doubles as the
+# check on stock ubuntu-24.04 runners; it doubles as the
 # reference list for users. Must run as root (or via sudo).
 #
 # One entry per system SONAME the bundle's ELF files need (see the list

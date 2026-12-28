@@ -231,11 +231,12 @@ jobs:
   # Linux portability: the bundle tarball, unpacked on stock Ubuntu runners
   # with only runtime packages installed (tools/linux-build/
   # install-runtime-deps.sh, which is also the reference list for users), then
-  # checked with the same verify-bundle.sh as the build job. 22.04 (glibc
-  # 2.35, GLib 2.72, PipeWire 0.3.48) is the oldest supported LTS and the
-  # strictest test of the glibc 2.34 floor; 24.04 is current. `ldd -r` of
-  # every ELF file there catches a system library too old for a symbol we
-  # link against.
+  # checked with the same verify-bundle.sh as the build job, on Ubuntu 24.04
+  # (glibc 2.39). GitHub is retiring its 22.04 runners, so the glibc 2.34
+  # floor itself is no longer exercised here; it is still enforced at build
+  # time by the manylinux_2_34 image and stage-bundle.sh's glibc ceiling.
+  # `ldd -r` of every ELF file catches a system library too old for a symbol
+  # we link against.
   # ---------------------------------------------------------------------------
   test-portability:
     name: test-portability (linux-${{ matrix.arch }}, ${{ matrix.runner }})
@@ -246,9 +247,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, runner: ubuntu-22.04 }
           - { arch: x64, runner: ubuntu-24.04 }
-          - { arch: arm64, runner: ubuntu-22.04-arm }
           - { arch: arm64, runner: ubuntu-24.04-arm }
     defaults:
       run:
