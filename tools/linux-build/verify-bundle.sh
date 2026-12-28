@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a staged Linux bundle end to end, from a copy outside the checkout so
 # nothing can resolve through the build tree. Used twice by CI: in the build
-# image right after staging, and on plain ubuntu-22.04 / ubuntu-24.04 runners
+# image right after staging, and on plain ubuntu-24.04 runners
 # that have only runtime packages installed (the portability check).
 #
 #   tools/linux-build/verify-bundle.sh <bundle dir> <ffprobe> [work dir]
