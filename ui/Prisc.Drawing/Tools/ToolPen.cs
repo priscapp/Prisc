@@ -19,6 +19,11 @@ namespace Prisc.Drawing.Tools
     /// anchor (<see cref="GraphicPath.GhostPoint"/>); a press there inserts a real one without
     /// changing the shape and drags it.
     ///
+    /// A locked pen only draws: finishing a path leaves it active with nothing selected, every
+    /// press outside a path in progress starts a new one, and existing anchors, handles and strokes
+    /// are left alone. It gets both presses of a double-click, which finishes the path here instead
+    /// of through <see cref="GraphicPath.Activate(DrawingCanvas, Point)"/>.
+    ///
     /// Every handler keys off <see cref="_mode"/>, never canvas.IsMouseCaptured, so tests drive it
     /// with synthetic pointer states (Pointer == null, for which capture is a no-op). A path being
     /// extended is a real graphic in the list and is selected; if the Layers panel removes or
@@ -68,6 +73,10 @@ namespace Prisc.Drawing.Tools
         // the canvas routes to Activate) does not also toggle that anchor
         private GraphicPath _justClosed;
 
+        // locked only: the last press finished the path, so the rest of a double- or triple-click
+        // must not start another one on the same spot
+        private bool _pressFinished;
+
         public ToolPen() : base(() => CursorResources.Pen)
         { }
 
@@ -94,6 +103,28 @@ namespace Prisc.Drawing.Tools
             Validate(canvas);
             _justClosed = null;
             SetGhost(null, default);
+
+            var pressFinished = _pressFinished;
+            _pressFinished = false;
+
+            if (s.LeftPressed && clickCount > 1 && canvas.IsToolLocked)
+            {
+                if (_mode == Mode.Extending)
+                {
+                    Finish(canvas);
+                    canvas.OnToolGestureEnded();
+                    _pressFinished = true;
+                    return;
+                }
+
+                if (pressFinished)
+                {
+                    _pressFinished = true;
+                    return;
+                }
+
+                clickCount = 1; // a quick press of its own: draw
+            }
 
             // right button is the canvas's (context menu); the second press of a double-click goes
             // to Activate instead, and a triple-click's third press must not re-grab the endpoint
@@ -136,7 +167,7 @@ namespace Prisc.Drawing.Tools
                 return;
 
             case Mode.Idle:
-                var selected = SelectedPath(canvas);
+                var selected = canvas.IsToolLocked ? null : SelectedPath(canvas);
                 int handle;
                 if (selected != null && (handle = selected.MakeHitTest(pt, dpi)) > 0)
                 {
@@ -152,7 +183,7 @@ namespace Prisc.Drawing.Tools
                 }
 
                 // on the stroke of a path: insert an anchor there (selecting that path) and drag it
-                if (FindInsertion(canvas, pt, dpi) is { } ins)
+                if (!canvas.IsToolLocked && FindInsertion(canvas, pt, dpi) is { } ins)
                 {
                     if (selected != ins.Path)
                     {
@@ -170,7 +201,8 @@ namespace Prisc.Drawing.Tools
                     return;
                 }
 
-                // anywhere else (empty canvas, a body, another kind of graphic) starts a new path.
+                // anywhere else (empty canvas, a body, another kind of graphic; for a locked pen,
+                // everywhere) starts a new path.
                 // Its style is the pen's saved settings, read directly: the canvas's style
                 // properties may still be bound to the path that was selected until now (see
                 // DrawingCanvas.SyncObjectState), and a new path is not a copy of the last one.
@@ -234,6 +266,12 @@ namespace Prisc.Drawing.Tools
                 break;
 
             case Mode.Idle:
+                if (canvas.IsToolLocked)
+                {
+                    canvas.Cursor = CursorResources.Pen;
+                    break;
+                }
+
                 var selected = SelectedPath(canvas);
                 var handle = selected?.MakeHitTest(pt, dpi) ?? -1;
                 if (handle > 0)
@@ -269,8 +307,9 @@ namespace Prisc.Drawing.Tools
                 {
                     // a closed path is done: hand it to the pointer, still selected, like Enter
                     _justClosed = _path;
+                    _pressFinished = true;
                     Finish(canvas);
-                    canvas.Tool = ToolType.Pointer;
+                    canvas.OnToolGestureEnded();
                 }
                 else
                 {
@@ -304,15 +343,17 @@ namespace Prisc.Drawing.Tools
         {
             Validate(canvas);
             _justClosed = null;
+            _pressFinished = false;
 
             // Enter finishes the path and hands it to the pointer (still selected, so it can be
-            // edited straight away), like every other drawing tool reverting once it is done.
+            // edited straight away), like every other drawing tool reverting once it is done
+            // (a locked pen stays, ready for the next path).
             // Escape needs nothing here: the editor's CancelCurrentOperation finishes it through
             // AbortOperation and reverts too.
             if (key == Key.Enter && _mode != Mode.DraggingHandle && _mode != Mode.PlacingAnchor)
             {
                 Finish(canvas);
-                canvas.Tool = ToolType.Pointer;
+                canvas.OnToolGestureEnded();
                 return true;
             }
 

@@ -99,7 +99,7 @@ namespace Prisc.Drawing.Tools
         }
 
         // ToolBase.OnMouseUp replays the final move with the real pointer (the release position
-        // becomes the last sample), releases capture and reverts to the pointer tool
+        // becomes the last sample), releases capture and reverts to the pointer tool unless locked
         protected override void OnMouseUpImpl(DrawingCanvas canvas)
         {
             if (_stroke == null)
