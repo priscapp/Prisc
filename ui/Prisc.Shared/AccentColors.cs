@@ -106,6 +106,20 @@ namespace Prisc
             return (FromRgb(palette.CometBody), FromRgb(palette.CometHead));
         }
 
+        /// <summary>The fill and padlock ink of the tab beside a locked tool's accent-filled button: a
+        /// pale tint of the accent under a dark shade of it (for the default accent, near #A9D8F5 and
+        /// #123E5A). An accent that is itself pale, which only an uncorrected one can be, gets the two
+        /// the other way round, so the tab never blends into the button.</summary>
+        public static (Color Fill, Color Ink) LockColors(Color accent)
+        {
+            const double pale = 0.86, dark = 0.35;
+            var ok = OkLchColor.FromColor(accent);
+
+            var tint = new OkLchColor(pale, Math.Min(ok.C * 0.6, 0.065), ok.H).ToColor();
+            var shade = new OkLchColor(dark, Math.Min(ok.C * 0.65, 0.07), ok.H).ToColor();
+            return ok.L > (pale + dark) / 2 + 0.1 ? (shade, tint) : (tint, shade);
+        }
+
         /// <summary>Everything the accent drives, in one native call: the effective accent, the
         /// comet, and the light, dark and dark-text ramps <c>AccentTheme</c> repaints the theme
         /// with.</summary>
