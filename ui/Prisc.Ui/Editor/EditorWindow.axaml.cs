@@ -2047,17 +2047,8 @@ namespace Prisc.UI
                 var graphics = GraphicsSerializer.DeserializeFromUtf8Bytes(clipGraphics);
 
                 // copy any pasted bitmaps into this session directory
-                foreach (var img in graphics.OfType<GraphicImage>()) {
-                    if (!String.IsNullOrEmpty(img.CursorFilePath) &&
-                        !img.CursorFilePath.StartsWith(sessionDir, StringComparison.OrdinalIgnoreCase)) {
-                        img.CursorFilePath = CopyFileToSessionDir(img.CursorFilePath);
-                    }
-
-                    if (!String.IsNullOrEmpty(img.BitmapFilePath) &&
-                        !img.BitmapFilePath.StartsWith(sessionDir, StringComparison.OrdinalIgnoreCase)) {
-                        img.BitmapFilePath = CopyFileToSessionDir(img.BitmapFilePath);
-                    }
-                }
+                foreach (var img in graphics.OfType<GraphicImage>())
+                    img.CopyFilesInto(sessionDir, CopyFileToSessionDir);
 
                 drawingCanvas.AddGraphics(graphics);
                 return;
