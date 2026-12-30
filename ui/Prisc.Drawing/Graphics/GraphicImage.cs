@@ -496,6 +496,17 @@ namespace Prisc.Drawing.Graphics
             }
         }
 
+        /// <summary>A double-click: finishes an open crop, or picks the effect under the pointer.
+        /// On bare image it does nothing.</summary>
+        internal override void Activate(DrawingCanvas canvas, Point point)
+        {
+            if (Editing)
+                EndCrop();
+            else if (canvas.Tool == ToolType.Pointer && HitTestEffect(point) is { } effect)
+                canvas.SelectEffect(this, effect.Id);
+        }
+
+        /// <summary>The crop button: enters crop mode, or finishes it.</summary>
         internal override void Activate(DrawingCanvas canvas)
         {
             if (Editing)
@@ -504,6 +515,7 @@ namespace Prisc.Drawing.Graphics
                 return;
             }
 
+            SelectedEffectId = null;
             _editingAnchor = GetExtendedImageRect();
             _editingRestore = (Left, Top, Right, Bottom, CenterOfRotation);
             _editingCanvas = canvas;
@@ -580,7 +592,7 @@ namespace Prisc.Drawing.Graphics
         // Effects
         // ====================================================================
 
-        private ImageEffect FindEffect(string id) => id == null ? null : Array.Find(_effects, e => e.Id == id);
+        internal ImageEffect FindEffect(string id) => id == null ? null : Array.Find(_effects, e => e.Id == id);
 
         // every change to the list goes through here
         private void SetEffects(ImageEffect[] effects)
@@ -700,6 +712,45 @@ namespace Prisc.Drawing.Graphics
             SetEffects(effects.ToArray());
         }
 
+        /// <summary>The part of the bitmap that the crop shows.</summary>
+        private PixelRect VisiblePixels
+        {
+            get
+            {
+                var whole = new PixelRect(0, 0, BitmapPixelWidth, BitmapPixelHeight);
+                return Crop.IsEmptyRect() ? whole : EffectSurface.Intersect(Crop, whole);
+            }
+        }
+
+        /// <summary>Moves an effect to where <paramref name="start"/> is, shifted by an offset in
+        /// image pixels. Its center stays on the visible part of the image, so that it cannot be
+        /// dragged to where only the layers panel could reach it.</summary>
+        internal void MoveQuadEffect(string id, EffectQuad start, Vector offset)
+        {
+            if (FindEffect(id) is not IQuadEffect effect)
+                return;
+
+            var center = start.At(0.5, 0.5);
+            var visible = VisiblePixels.ToRect().Union(new Rect(center, default(Size)));
+            var dx = Math.Clamp(center.X + offset.X, visible.X, visible.Right) - center.X;
+            var dy = Math.Clamp(center.Y + offset.Y, visible.Y, visible.Bottom) - center.Y;
+            ReplaceEffect(effect.WithQuad(start.Offset(dx, dy)));
+        }
+
+        /// <summary>Resizes an effect by dragging a handle of <paramref name="start"/>, the quad it had
+        /// when the drag began. Ignored while that would leave none of it on the visible part of
+        /// the image.</summary>
+        internal void ResizeQuadEffect(string id, EffectQuad start, int handle, Point imagePoint, bool lockAspect)
+        {
+            if (FindEffect(id) is not IQuadEffect effect)
+                return;
+
+            var visible = VisiblePixels.ToRect();
+            var quad = start.Resize(handle, imagePoint, lockAspect);
+            if (EffectQuad.PolygonsIntersect(quad.ToPoints(), new[] { visible.TopLeft, visible.TopRight, visible.BottomRight, visible.BottomLeft }))
+                ReplaceEffect(effect.WithQuad(quad));
+        }
+
         /// <summary>The topmost visible effect at a point on the canvas, or null.</summary>
         internal ImageEffect HitTestEffect(Point canvasPoint)
         {
@@ -765,7 +816,7 @@ namespace Prisc.Drawing.Graphics
 
             var size = composite.PixelSize;
             var p = CanvasToImage(canvasPoint);
-            var visible = Crop.IsEmptyRect() ? new PixelRect(size) : EffectSurface.Intersect(Crop, new PixelRect(size));
+            var visible = VisiblePixels;
             if (visible.Width == 0)
                 return null;
 

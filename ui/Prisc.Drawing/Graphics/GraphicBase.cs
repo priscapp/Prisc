@@ -349,7 +349,11 @@ namespace Prisc.Drawing.Graphics
 
         protected virtual void DrawSingleTracker(DrawingContext ctx, int handleNum, DpiScale uiscale)
         {
-            var rectangle = GetHandleRectangle(handleNum, uiscale);
+            DrawHandle(ctx, GetHandleRectangle(handleNum, uiscale), uiscale);
+        }
+
+        internal static void DrawHandle(DrawingContext ctx, Rect rectangle, DpiScale uiscale)
+        {
             var scaledline = 1 * uiscale.DpiScaleX;
             var ellRadius = rectangle.Width / 2;
             var ellCenter = new Point(rectangle.Left + ellRadius, rectangle.Top + ellRadius);

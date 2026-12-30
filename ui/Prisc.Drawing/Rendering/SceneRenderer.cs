@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 
 namespace Prisc.Drawing.Rendering
@@ -15,6 +16,7 @@ namespace Prisc.Drawing.Rendering
     /// (-bounds.Left, -bounds.Top), Background brush fills the full bitmap. Hovered is the
     /// graphic the pointer tool would select on click, outlined on top of the scene (screen only);
     /// HoveredSet is the graphics the eraser's marquee encloses, each outlined the same way.
+    /// EffectImage is the image whose effects are outlined (screen only).
     /// </summary>
     internal readonly record struct SceneRenderOptions(
         DpiScale UiScale,
@@ -24,7 +26,8 @@ namespace Prisc.Drawing.Rendering
         Color ArtworkBackground,
         Rect ContentBounds,
         GraphicBase Hovered = null,
-        IReadOnlySet<GraphicBase> HoveredSet = null);
+        IReadOnlySet<GraphicBase> HoveredSet = null,
+        GraphicImage EffectImage = null);
 
     /// <summary>
     /// The single render pass for the whole document (final-design §A.2) — background fill,
@@ -162,6 +165,10 @@ namespace Prisc.Drawing.Rendering
                 else
                     g.DrawObject(ctx); // export: ink only
             }
+
+            // on top of everything too: the outlines show what a double-click can pick
+            if (o.DrawChrome && o.EffectImage != null)
+                EffectChrome.Draw(ctx, o.EffectImage, o.UiScale);
 
             // on top of everything, so the outline shows what a click picks even where graphics
             // above it cover part of it
