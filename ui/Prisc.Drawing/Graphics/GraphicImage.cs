@@ -737,16 +737,17 @@ namespace Prisc.Drawing.Graphics
 
         /// <summary>Moves an effect to where <paramref name="start"/> is, shifted by an offset in
         /// image pixels. Its center stays on the visible part of the image, so that it cannot be
-        /// dragged to where only the layers panel could reach it.</summary>
+        /// dragged to where only the layers panel could reach it. One that is already outside (the
+        /// area was drawn from there, or cropped away) stays put, and can only be moved closer.</summary>
         internal void MoveQuadEffect(string id, EffectQuad start, Vector offset)
         {
             if (FindEffect(id) is not IQuadEffect effect)
                 return;
 
             var center = start.At(0.5, 0.5);
-            var visible = VisiblePixels.ToRect().Union(new Rect(center, default(Size)));
-            var dx = Math.Clamp(center.X + offset.X, visible.X, visible.Right) - center.X;
-            var dy = Math.Clamp(center.Y + offset.Y, visible.Y, visible.Bottom) - center.Y;
+            var visible = VisiblePixels.ToRect();
+            var dx = Math.Clamp(center.X + offset.X, Math.Min(visible.X, center.X), Math.Max(visible.Right, center.X)) - center.X;
+            var dy = Math.Clamp(center.Y + offset.Y, Math.Min(visible.Y, center.Y), Math.Max(visible.Bottom, center.Y)) - center.Y;
             ReplaceEffect(effect.WithQuad(start.Offset(dx, dy)));
         }
 

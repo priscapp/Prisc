@@ -524,6 +524,50 @@ namespace Prisc.Drawing.Tests
             Assert.Equal(a.Id, s.Canvas.SelectedEffect?.Id);
         }
 
+        [AvaloniaFact]
+        public void SelectAll_EndsTheEffectSelection_SoDeleteIsAboutTheImage()
+        {
+            using var s = new Scene();
+            s.AddObscure(20, 20, 40, 40);
+            s.DoubleClick(s.At(30, 30));
+            ((ICommand)s.Canvas.CommandSelectAll).Execute(null);
+            Assert.Null(s.Canvas.SelectedEffect);
+            Assert.True(s.Image.IsSelected);
+            s.Canvas.Delete();
+            Assert.Empty(s.Canvas.GraphicsList);
+        }
+
+        [AvaloniaFact]
+        public void ObscureDrawnFromOutsideTheImage_DoesNotJumpWhenMoved()
+        {
+            using var s = new Scene();
+            s.Canvas.Tool = ToolType.Pixelate;
+            s.Drag(s.At(-80, -80), s.At(40, 40));
+            Point Corner() => ((ObscureEffect)s.Canvas.SelectedEffect).P2;
+
+            s.Canvas.Nudge(1, 0);
+            AssertClose(new Point(41, 40), Corner());
+            s.Canvas.Nudge(-1, 0); // farther away it does not go
+            AssertClose(new Point(41, 40), Corner());
+            s.Drag(s.At(20, 20), s.At(23, 25));
+            AssertClose(new Point(44, 45), Corner());
+        }
+
+        [AvaloniaFact]
+        public void ObscureWithItsCenterCroppedAway_DoesNotJumpWhenMoved()
+        {
+            using var s = new Scene(setup: img => img.Crop = new PixelRect(90, 0, 110, 150));
+            var obscure = s.AddObscure(20, 20, 100, 60);
+            s.Canvas.SelectEffect(s.Image, obscure.Id);
+            Point Corner() => ((ObscureEffect)s.Canvas.SelectedEffect).P0;
+
+            s.Canvas.Nudge(0, -1);
+            Assert.Equal(20, Corner().X, 6);
+            Assert.InRange(Corner().Y, 18, 19.5); // the crop is stretched to the image's old size
+            s.Drag(s.At(105, 40), s.At(105, 50));
+            Assert.Equal(20, Corner().X, 6);
+        }
+
         // ====================================================================
         // Property bar
         // ====================================================================
@@ -536,7 +580,7 @@ namespace Prisc.Drawing.Tests
             s.AddObscure(20, 20, 40, 40);
             s.DoubleClick(s.At(30, 30));
             Assert.Equal("Obscure", s.Canvas.SubjectName);
-            Assert.Equal(Skill.BlurRadius | Skill.ObscureMode, s.Canvas.SubjectSkill);
+            Assert.Equal(Skill.BlurRadius | Skill.ObscureMode | Skill.Crop, s.Canvas.SubjectSkill);
             Assert.Equal(8, s.Canvas.BlurRadius);
             Assert.Equal(ObscureMode.Solid, s.Canvas.ObscureMode);
             Assert.False(s.Canvas.HasStyleSubject);
@@ -561,19 +605,30 @@ namespace Prisc.Drawing.Tests
             var fill = s.Image.AddFill(s.At(5, 5), Colors.Red, 10, true);
             var obscure = s.AddObscure(20, 20, 40, 40);
             s.Canvas.SelectEffect(s.Image, fill.Id);
-            Assert.Equal((Skill.Color, Colors.Red), (s.Canvas.SubjectSkill, s.Canvas.ObjectColor));
+            Assert.Equal((Skill.Color | Skill.Crop, Colors.Red), (s.Canvas.SubjectSkill, s.Canvas.ObjectColor));
 
             s.Canvas.ObjectColor = Colors.Green;
             Assert.Equal(Colors.Green, ((FillEffect)s.Canvas.SelectedEffect).Color);
             Assert.Equal(fill.MaskFile, ((FillEffect)s.Canvas.SelectedEffect).MaskFile);
 
             s.Canvas.SelectEffect(s.Image, obscure.Id);
-            Assert.Equal(Skill.BlurRadius | Skill.ObscureMode, s.Canvas.SubjectSkill);
+            Assert.Equal(Skill.BlurRadius | Skill.ObscureMode | Skill.Crop, s.Canvas.SubjectSkill);
             s.Canvas.SelectEffect(s.Image, CursorEffect.CursorId);
-            Assert.Equal(Skill.None, s.Canvas.SubjectSkill);
+            Assert.Equal(Skill.Crop, s.Canvas.SubjectSkill);
             s.Canvas.ClearEffectSelection();
             Assert.Equal("Image", s.Canvas.SubjectName);
             Assert.True(s.Canvas.SubjectSkill.HasFlag(Skill.Crop | Skill.Cursor));
+        }
+
+        [AvaloniaFact]
+        public void CropButton_IsThereWithAnEffectSelected_AndCropsTheImage()
+        {
+            using var s = new Scene();
+            s.Canvas.SelectEffect(s.Image, s.AddObscure(20, 20, 40, 40).Id);
+            Assert.True(s.Canvas.SubjectSkill.HasFlag(Skill.Crop));
+            ((ICommand)s.Canvas.CommandCropImage).Execute(null);
+            Assert.True(s.Image.Editing);
+            Assert.Null(s.Canvas.SelectedEffect);
         }
 
         // ====================================================================

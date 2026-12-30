@@ -1171,6 +1171,7 @@ namespace Prisc.Drawing
 
         public void SelectAll()
         {
+            ClearEffectSelection(); // on its own, an image that is already selected would keep it
             // batch path (final-design §A.4): the collection flips IsSelected in one O(n) sweep
             // with a single deferred SelectedItems rebuild instead of a rebuild per item
             GraphicsList.SelectAll();
@@ -2085,10 +2086,11 @@ namespace Prisc.Drawing
                     SubjectName = CurrentTool.Name;
                     SubjectSkill = skills;
                 }
-                // an effect selected within an image has settings of its own
+                // an effect selected within an image has settings of its own. The image can still be
+                // cropped: a new effect is left selected, and this button is the way into a crop.
                 else if (selectedEffect != null)
                 {
-                    var skills = Skill.None;
+                    var skills = Skill.Crop;
                     foreach (var setting in selectedEffect.Kind.Settings)
                     {
                         var source = new EffectSettingSource(this, (GraphicImage)selected[0], selectedEffect, setting);
