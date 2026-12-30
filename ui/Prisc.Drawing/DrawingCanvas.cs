@@ -91,6 +91,13 @@ namespace Prisc.Drawing
             AvaloniaProperty.Register<DrawingCanvas, ObscureMode>(nameof(ObscureMode), ObscureMode.Mosaic,
                                                                   defaultBindingMode: BindingMode.TwoWay);
 
+        public static readonly StyledProperty<double> FillToleranceProperty =
+            AvaloniaProperty.Register<DrawingCanvas, double>(nameof(FillTolerance), SavedToolSettings.DefaultTolerance,
+                                                             defaultBindingMode: BindingMode.TwoWay);
+
+        public static readonly StyledProperty<bool> FillContiguousProperty =
+            AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(FillContiguous), true, defaultBindingMode: BindingMode.TwoWay);
+
         public static readonly StyledProperty<bool> IsPanningProperty =
             AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(IsPanning));
 
@@ -264,6 +271,19 @@ namespace Prisc.Drawing
         /// <summary>Item source for the property-bar mode selector — XAML cannot enumerate an enum.</summary>
         public static ObscureMode[] ObscureModeValues { get; } = (ObscureMode[])Enum.GetValues(typeof(ObscureMode));
 
+        /// <summary>The bucket fill's tolerance, in percent.</summary>
+        public double FillTolerance
+        {
+            get => GetValue(FillToleranceProperty);
+            set => SetValue(FillToleranceProperty, value);
+        }
+
+        public bool FillContiguous
+        {
+            get => GetValue(FillContiguousProperty);
+            set => SetValue(FillContiguousProperty, value);
+        }
+
         public bool IsPanning
         {
             get => GetValue(IsPanningProperty);
@@ -408,6 +428,9 @@ namespace Prisc.Drawing
         /// <summary>Raised when another effect, or none, becomes the <see cref="SelectedEffect"/>.</summary>
         public event EventHandler EffectSelectionChanged;
 
+        /// <summary>Raised when a bucket fill could not be made because its mask could not be saved.</summary>
+        public event EventHandler FillFailed;
+
         /// <summary>
         /// Where the tool skills bind their settings (color, line width, font...). Null means the
         /// editor's persisted <c>SettingsRoot.Current.Editor.GetToolSettings</c>; the overlay
@@ -520,6 +543,7 @@ namespace Prisc.Drawing
             [ToolType.StickyNote] = (typeof(GraphicStickyNote), Skill.None),
             [ToolType.Count] = (typeof(GraphicCount), Skill.None),
             [ToolType.Pixelate] = (null, Skill.BlurRadius | Skill.ObscureMode),
+            [ToolType.BucketFill] = (null, Skill.Color | Skill.Tolerance | Skill.Contiguous),
             [ToolType.Measure] = (typeof(GraphicMeasure), Skill.None),
         };
 
@@ -657,6 +681,7 @@ namespace Prisc.Drawing
             _toolStore[ToolType.StickyNote] = Desc(ToolType.StickyNote, "Sticky Note", new ToolStickyNote());
             _toolStore[ToolType.Count] = Desc(ToolType.Count, "Step Count", new ToolCount());
             _toolStore[ToolType.Pixelate] = Desc(ToolType.Pixelate, "Pixelate", new ToolPixelate());
+            _toolStore[ToolType.BucketFill] = Desc(ToolType.BucketFill, "Bucket Fill", new ToolBucketFill());
             _toolStore[ToolType.Measure] = Desc(ToolType.Measure, "Measure", toolMeasure);
             // overlay-only (not in the editor's toolbar or ToolRegistry): no object type and no
             // skills, so SyncObjectState never creates a settings entry for it
@@ -1362,6 +1387,8 @@ namespace Prisc.Drawing
             return true;
         }
 
+        internal void OnFillFailed() => FillFailed?.Invoke(this, EventArgs.Empty);
+
         /// <summary>Deletes the selected effect if there is one, otherwise the selected graphics.</summary>
         public void Delete()
         {
@@ -2051,6 +2078,8 @@ namespace Prisc.Drawing
                     AddSettingBinding(Skill.Radius, CornerRadiusProperty, nameof(SavedToolSettings.CornerRadius));
                     AddSettingBinding(Skill.DashStyle, DashStyleProperty, nameof(SavedToolSettings.DashStyle));
                     AddSettingBinding(Skill.ObscureMode, ObscureModeProperty, nameof(SavedToolSettings.ObscureMode));
+                    AddSettingBinding(Skill.Tolerance, FillToleranceProperty, nameof(SavedToolSettings.Tolerance));
+                    AddSettingBinding(Skill.Contiguous, FillContiguousProperty, nameof(SavedToolSettings.Contiguous));
 
                     SubjectType = "Tool";
                     SubjectName = CurrentTool.Name;
@@ -2239,10 +2268,11 @@ namespace Prisc.Drawing
                     return;
                 }
 
-                // the eraser treats a double-click as two clicks (it has nothing to activate), and
-                // so do the overlay's drawing tools (they are sticky: a quick second press draws
+                // the eraser and the bucket fill treat a double-click as two clicks (they have
+                // nothing to activate), and so do the overlay's drawing tools (they are sticky: a quick second press draws
                 // again); only its select tool hands a double-click to Activate
-                if (e.ClickCount == 2 && (!IsOverlayMode || Tool == ToolType.Pointer) && Tool != ToolType.Eraser)
+                if (e.ClickCount == 2 && (!IsOverlayMode || Tool == ToolType.Pointer) 
+                    && Tool != ToolType.Eraser && Tool != ToolType.BucketFill)
                 {
                     // on double click, execute GraphicBase.Activate().
                     // this allows GraphicText to launch an editor etc.

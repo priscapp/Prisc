@@ -100,6 +100,9 @@ namespace Prisc.Shared.Tests
             tool.FontStyle = FontStyle.Italic;
             tool.FontStretch = FontStretch.Condensed;
             tool.FontFamily = "Consolas";
+            var fill = original.Editor.GetToolSettings(ToolType.BucketFill);
+            fill.Tolerance = 35;
+            fill.Contiguous = false;
 
             // gestures: modified, and cleared (must NOT resurrect the compiled-in default)
             original.Hotkeys.CaptureRegionShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.S, HotkeyModifiers.Control | HotkeyModifiers.Shift));
@@ -148,6 +151,12 @@ namespace Prisc.Shared.Tests
             Assert.Equal(7.5, loadedTool.LineWidth);
             Assert.Equal(FontWeight.Bold, loadedTool.FontWeight);
             Assert.Equal(FontStyle.Italic, loadedTool.FontStyle);
+            var loadedFill = loaded.Editor.GetToolSettings(ToolType.BucketFill);
+            Assert.Equal((35, false), (loadedFill.Tolerance, loadedFill.Contiguous));
+            var copy = loadedFill.Clone();
+            Assert.Equal((35, false), (copy.Tolerance, copy.Contiguous));
+            loadedFill.ResetToDefault(ToolType.BucketFill);
+            Assert.Equal((SavedToolSettings.DefaultTolerance, true), (loadedFill.Tolerance, loadedFill.Contiguous));
             Assert.Equal(FontStretch.Condensed, loadedTool.FontStretch);
             Assert.Equal("Consolas", loadedTool.FontFamily);
 

@@ -64,6 +64,7 @@ namespace Prisc.Ui.Tests
             Assert.True(DrawingCanvas.GetToolSettingSkills(ToolType.Rectangle).HasFlag(Skill.Radius));
             Assert.True(DrawingCanvas.GetToolSettingSkills(ToolType.Text).HasFlag(Skill.AutoFill));
             Assert.Equal(Skill.BlurRadius | Skill.ObscureMode, DrawingCanvas.GetToolSettingSkills(ToolType.Pixelate));
+            Assert.Equal(Skill.Color | Skill.Tolerance | Skill.Contiguous, DrawingCanvas.GetToolSettingSkills(ToolType.BucketFill));
             Assert.Equal(Skill.None, DrawingCanvas.GetToolSettingSkills(ToolType.Eraser));
         }
     }

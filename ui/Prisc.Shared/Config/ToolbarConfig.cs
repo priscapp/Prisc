@@ -25,6 +25,7 @@ namespace Prisc.Config
             ToolType.Text,
             ToolType.StickyNote,
             ToolType.Pixelate,
+            ToolType.BucketFill,
         };
 
         /// <summary>Tools that exist only on the Draw on Screen overlay and never on the editor
@@ -89,8 +90,8 @@ namespace Prisc.Config
 
         /// <summary>Resolves the effective toolbar order: leniently parses the persisted names
         /// (dropping unknown names — including stale ones from removed tools — and duplicates) then
-        /// appends any default tool not already present, in default order. Null/empty persisted
-        /// order returns the default.</summary>
+        /// appends any default tool not already present, in default order (the bucket fill goes right
+        /// after Obscure instead). Null/empty persisted order returns the default.</summary>
         public static IReadOnlyList<ToolType> ResolveToolbarOrder(SettingsEditor editor)
         {
             var persisted = editor == null ? null : editor.ToolbarOrder;
@@ -108,6 +109,11 @@ namespace Prisc.Config
                     continue;
                 result.Add(tool);
             }
+
+            // an order saved before the bucket fill existed: it belongs beside Obscure, the other
+            // tool that works on the image, wherever the user has put that
+            if (seen.Contains(ToolType.Pixelate) && seen.Add(ToolType.BucketFill))
+                result.Insert(result.IndexOf(ToolType.Pixelate) + 1, ToolType.BucketFill);
 
             foreach (var tool in DefaultOrder)
             {

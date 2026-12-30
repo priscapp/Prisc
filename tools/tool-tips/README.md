@@ -2,8 +2,9 @@
 
 The looping demos shown in the rich flyouts behind the buttons on the image editor's drawing tool
 strip (Pan, Selection, Rectangle, Filled Rectangle, Ellipse, Line, Arrow, Measure, Pen, Brush,
-Highlighter, Step Count, Text, Sticky Note, Obscure). Each flyout is a header with the tool's
-keyboard shortcut as a keycap beside it (top-right of the card), a short description, and a demo GIF.
+Highlighter, Step Count, Text, Sticky Note, Obscure, Bucket Fill). Each flyout is a header with the
+tool's keyboard shortcut as a keycap beside it (top-right of the card), a short description, and a
+demo GIF.
 
 The shortcut is the card's business, not the GIF's: `ToolTipCard.Shortcut` draws the keycap, and
 the letter comes from the `ToolRegistry` entry in `EditorWindow.axaml.cs`, the same field the bare

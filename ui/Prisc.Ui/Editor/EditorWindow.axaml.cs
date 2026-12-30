@@ -159,6 +159,7 @@ namespace Prisc.UI
             drawingCanvas.ZoomSampling = _settings.Editor.ZoomSampling;
             drawingCanvas.HandleColor = AppStyles.AccentColor;
             drawingCanvas.StateUpdated += drawingCanvas_StateUpdated;
+            drawingCanvas.FillFailed += (_, _) => Toast.Show(this, "The fill could not be saved.", NotificationType.Error);
             LoadSessionState();
             // a blank "new document" window (no capture, no restored graphics) that is still
             // blank when it closes is discarded rather than persisted to the recent list
@@ -871,7 +872,7 @@ namespace Prisc.UI
             new ToolRegistryEntry { Tool = ToolType.None, DisplayName = "Pan", Shortcut = Key.Space, IconKey = "IconToolNone", DemoName = "pan",
                 Description = "Drag to move the view around. Hold Space with any tool to pan for a moment." },
             new ToolRegistryEntry { Tool = ToolType.Pointer, DisplayName = "Selection", Shortcut = Key.Escape, IconKey = "IconToolSelection", DemoName = "select",
-                Description = "Click an object to select it and drag to move it, or drag across empty canvas to select everything inside the box." },
+                Description = "Click an object to select it and drag to move it, or drag across empty canvas to select everything inside the box. Double-click an obscured area, a fill or the captured cursor to select it within its image." },
             new ToolRegistryEntry { Tool = ToolType.Rectangle, DisplayName = "Rectangle", Shortcut = Key.R, IconKey = "IconToolRectangle", DemoName = "rectangle",
                 Description = "Drag from one corner to the opposite one to draw an outline. Hold Shift for a perfect square." },
             new ToolRegistryEntry { Tool = ToolType.FilledRectangle, DisplayName = "Filled Rectangle", Shortcut = Key.F, IconKey = "IconToolFilledRectangle", DemoName = "filled",
@@ -908,6 +909,8 @@ namespace Prisc.UI
                 Description = "Click to stick a note, then type into it. Enter commits and Shift+Enter adds a line." },
             new ToolRegistryEntry { Tool = ToolType.Pixelate, DisplayName = "Obscure", Shortcut = Key.O, IconKey = "IconToolPixelate", DemoName = "obscure",
                 Description = "Drag a box over the part of an image to hide. Hold Shift for a square. Only image objects under the box are obscured, not shapes or text." },
+            new ToolRegistryEntry { Tool = ToolType.BucketFill, DisplayName = "Bucket Fill", Shortcut = Key.G, IconKey = "IconToolBucketFill", DemoName = "fill",
+                Description = "Click a part of an image to fill it with the current color. Tolerance sets how close a color must be to be filled. Turn Contiguous off to fill every match in the image." },
         };
 
         /// <summary>Bare key to tool, built from <see cref="ToolRegistry"/> so the key handler and
@@ -2026,9 +2029,10 @@ namespace Prisc.UI
             if (!await CopyCommandImpl())
                 return;
 
-            if (hadSelection)
+            if (hadSelection) {
+                drawingCanvas.ClearEffectSelection(); // the whole image was copied, so the whole image goes
                 drawingCanvas.Delete();
-            else
+            } else
                 drawingCanvas.DeleteAll();
         }
 

@@ -622,6 +622,63 @@ namespace Prisc.Drawing.Tests
             Assert.Empty(s.Image.Effects);
         }
 
+        [AvaloniaFact]
+        public void BucketFill_UsesTheBarSettings_AndLeavesTheFillSelected()
+        {
+            // two white areas, split by a black bar
+            using var s = new Scene((x, _) => x is >= 90 and < 110 ? Colors.Black : Colors.White);
+            s.Canvas.Tool = ToolType.BucketFill;
+            Assert.Equal(Skill.Color | Skill.Tolerance | Skill.Contiguous, s.Canvas.SubjectSkill);
+            Assert.Equal(10, s.Canvas.FillTolerance);
+            Assert.True(s.Canvas.FillContiguous);
+
+            s.Canvas.ObjectColor = Colors.Teal;
+            Assert.Equal(1, s.Steps(() => s.Click(s.At(10, 10))));
+            var fill = Assert.IsType<FillEffect>(s.Canvas.SelectedEffect);
+            Assert.Equal(Colors.Teal, fill.Color);
+            Assert.Equal(new PixelRect(0, 0, 90, H), fill.Region);
+            Assert.Equal(ToolType.Pointer, s.Canvas.Tool);
+
+            s.Canvas.Tool = ToolType.BucketFill;
+            s.Canvas.FillContiguous = false;
+            Assert.False(s.Settings.Contiguous);
+            s.Click(s.At(150, 10));
+            Assert.Equal(new PixelRect(110, 0, 90, H), Assert.IsType<FillEffect>(s.Canvas.SelectedEffect).Region); // the left is teal by now
+            s.Canvas.Undo();
+            s.Canvas.Undo();
+            Assert.Empty(s.Image.Effects);
+        }
+
+        [AvaloniaFact]
+        public void BucketFill_LooksThroughShapes_AndKeepsTheToolOffTheImage()
+        {
+            using var s = new Scene();
+            s.Canvas.GraphicsList.Add(new GraphicRectangle(Colors.Red, 2, new Rect(90, 90, 300, 300)));
+            s.Canvas.Tool = ToolType.BucketFill;
+
+            Assert.Equal(0, s.Steps(() => s.Click(new Point(350, 350))));
+            Assert.Equal(ToolType.BucketFill, s.Canvas.Tool);
+            Assert.False(s.Canvas.IsMouseCaptured);
+
+            s.Click(s.At(10, 10));
+            Assert.IsType<FillEffect>(Assert.Single(s.Image.Effects));
+        }
+
+        [AvaloniaFact]
+        public void BucketFill_ThatCannotBeSaved_SaysSo_AndAddsNothing()
+        {
+            using var s = new Scene();
+            s.Image.GetComposite(); // decoded, so only the write can fail
+            Directory.Delete(s.Files.Folder, true);
+            var failed = 0;
+            s.Canvas.FillFailed += (_, _) => failed++;
+            s.Canvas.Tool = ToolType.BucketFill;
+            Assert.Equal(0, s.Steps(() => s.Click(s.At(10, 10))));
+            Assert.Equal(1, failed);
+            Assert.Empty(s.Image.Effects);
+            Directory.CreateDirectory(s.Files.Folder);
+        }
+
         // ====================================================================
         // Outlines
         // ====================================================================
