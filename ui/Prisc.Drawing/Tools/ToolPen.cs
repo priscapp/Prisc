@@ -385,7 +385,15 @@ namespace Prisc.Drawing.Tools
         public override void CommitPending(DrawingCanvas canvas)
         {
             SetGhost(null, default);
+            var pending = _mode != Mode.Idle;
             Finish(canvas);
+
+            // a locked pen leaves nothing selected, so a path cut short by another tool (holding
+            // Space to pan, above all) must not come back as the one the property bar edits. Only
+            // the pointer takes it over selected; a command that merely commits first (a nudge)
+            // still needs the selection.
+            if (pending && canvas.IsToolLocked && canvas.Tool != ToolType.Pen && canvas.Tool != ToolType.Pointer)
+                canvas.UnselectAll();
         }
 
         // Escape FINISHES a pen path (every reference editor does); only a path with fewer than two

@@ -225,6 +225,46 @@ namespace Prisc.Drawing.Tests
             Assert.True(canvas.IsToolLocked);
         }
 
+        [AvaloniaFact]
+        public void A_detour_in_the_middle_of_a_locked_path_leaves_it_unselected()
+        {
+            var canvas = Hosted(ToolType.Pen, locked: true);
+            Click(canvas, new Point(100, 100));
+            Click(canvas, new Point(200, 100));
+
+            var state = canvas.CaptureToolState();
+            canvas.Tool = ToolType.None;
+            canvas.RestoreToolState(state);
+
+            Assert.True(canvas.IsToolLocked);
+            Assert.Equal(0, canvas.SelectedCount);
+
+            // the property bar is back on the pen: a new color is for the next path
+            var first = Assert.IsType<GraphicPath>(Assert.Single(canvas.GraphicsList));
+            var firstColor = first.ObjectColor;
+            canvas.ObjectColor = Colors.Blue;
+            Assert.NotEqual(Colors.Blue, firstColor);
+            Assert.Equal(firstColor, first.ObjectColor);
+
+            Click(canvas, new Point(100, 300));
+            Click(canvas, new Point(200, 300));
+            canvas.HandleToolKey(Key.Enter);
+            Assert.Equal(2, canvas.Count);
+            Assert.Equal(Colors.Blue, canvas.GraphicsList[1].ObjectColor);
+        }
+
+        [AvaloniaTheory]
+        [InlineData(true, ToolType.Pointer)]
+        [InlineData(false, ToolType.None)]
+        public void A_path_cut_short_otherwise_stays_selected(bool locked, ToolType next)
+        {
+            var canvas = Hosted(ToolType.Pen, locked);
+            Click(canvas, new Point(100, 100));
+            Click(canvas, new Point(200, 100));
+            canvas.Tool = next;
+            Assert.True(Assert.Single(canvas.GraphicsList).IsSelected);
+        }
+
         // ====================================================================
         // Gestures
         // ====================================================================
