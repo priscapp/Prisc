@@ -113,6 +113,24 @@ namespace Prisc.Ui.Tests
         }
 
         [AvaloniaFact]
+        public void The_tooltip_keeps_clear_of_the_lock_tab()
+        {
+            var (window, canvas) = Open();
+            var button = ButtonFor(window, ToolType.Arrow);
+            button.SetValue(DockAndWrapPanel.HasNeighborAtRightProperty, false); // whatever the window's height
+            var gap = ToolTip.GetHorizontalOffset(button);
+
+            Tap(window, Key.A);
+            Assert.Equal(gap, ToolTip.GetHorizontalOffset(button));
+            Tap(window, Key.A);
+            Assert.Equal(gap + ToolButton.LockTabExtent, ToolTip.GetHorizontalOffset(button));
+            Assert.Equal(gap, ToolTip.GetHorizontalOffset(ButtonFor(window, ToolType.Line)));
+
+            canvas.Tool = ToolType.Line;
+            Assert.Equal(gap, ToolTip.GetHorizontalOffset(button));
+        }
+
+        [AvaloniaFact]
         public void Holding_the_key_does_not_toggle()
         {
             var (window, canvas) = Open();

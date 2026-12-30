@@ -90,6 +90,19 @@ namespace Prisc.UI.Controls
             set => SetValue(LockForegroundProperty, value);
         }
 
+        /// <summary>The lock tab is out, or on its way: the tool is active and locked, and no button
+        /// to the right makes it a badge.</summary>
+        public static readonly DirectProperty<ToolButton, bool> IsLockTabShownProperty =
+            AvaloniaProperty.RegisterDirect<ToolButton, bool>(nameof(IsLockTabShown), o => o.IsLockTabShown);
+
+        private bool _isLockTabShown;
+
+        public bool IsLockTabShown
+        {
+            get => _isLockTabShown;
+            private set => SetAndRaise(IsLockTabShownProperty, ref _isLockTabShown, value);
+        }
+
         // 0 (tucked away) to 1 (fully out), animated
         private static readonly StyledProperty<double> LockRevealProperty =
             AvaloniaProperty.Register<ToolButton, double>("LockReveal");
@@ -110,6 +123,10 @@ namespace Prisc.UI.Controls
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
+
+            if (change.Property == IsLockedProperty || change.Property == IsCheckedProperty
+                || change.Property == DockAndWrapPanel.HasNeighborAtRightProperty)
+                IsLockTabShown = IsLocked && IsChecked == true && !DockAndWrapPanel.GetHasNeighborAtRight(this);
 
             if (change.Property == IsLockedProperty || change.Property == IsCheckedProperty)
             {

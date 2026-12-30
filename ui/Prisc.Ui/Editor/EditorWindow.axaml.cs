@@ -1169,12 +1169,11 @@ namespace Prisc.UI
 
             // The rich tip (header, shortcut keycap, description, demo GIF), the same card the
             // video editor's add-track buttons carry, placed to the right of the strip with a
-            // small gap in both chromes. Tool buttons are never disabled, so no ShowOnDisabled or
-            // DisabledReason.
+            // small gap in both chromes, clear of the lock tab while that is out. Tool buttons are
+            // never disabled, so no ShowOnDisabled or DisabledReason.
             // The buttons are recreated on every customise change, which is fine: a card costs
             // nothing until its tooltip opens, and the player decodes only while attached.
             ToolTip.SetPlacement(button, PlacementMode.Right);
-            ToolTip.SetHorizontalOffset(button, 6);
             ToolTip.SetTip(button, new ToolTip
             {
                 Theme = tipTheme,
@@ -1194,6 +1193,9 @@ namespace Prisc.UI
                 source: drawingCanvas, mode: BindingMode.OneWay, converter: new ToolTypeConverter(), converterParameter: name));
             button.Bind(ToolButton.IsLockedProperty, CompiledBinding.Create<DrawingCanvas, bool>(c => c.IsToolLocked,
                 source: drawingCanvas, mode: BindingMode.OneWay));
+            button.Bind(ToolTip.HorizontalOffsetProperty, CompiledBinding.Create<ToolButton, bool>(b => b.IsLockTabShown,
+                source: button, mode: BindingMode.OneWay,
+                converter: new FuncValueConverter<bool, double>(shown => shown ? 6 + ToolButton.LockTabExtent : 6)));
 
             return button;
         }
