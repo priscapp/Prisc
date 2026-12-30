@@ -44,7 +44,7 @@ namespace Prisc.UI
 {
     public partial class EditorWindow : SystemThemedWindow
     {
-        private ToolType? _panPreviousTool = null; // null means we're not in a held-key (space) pan
+        private DrawingCanvas.ToolState? _panPreviousTool = null; // null means we're not in a held-key (space) pan
         private SettingsRoot _settings = SettingsRoot.Current;
         // "Save style for current session": per-window tool settings that supersede the persisted
         // ones until this editor closes (see the ToolSettingsResolver set in the constructor)
@@ -217,7 +217,7 @@ namespace Prisc.UI
                 _pressedKeys.Clear();
                 if (_panPreviousTool != null) {
                     // the pan key's KeyUp will never arrive; restore the tool now
-                    drawingCanvas.Tool = _panPreviousTool.Value;
+                    drawingCanvas.RestoreToolState(_panPreviousTool.Value);
                     _panPreviousTool = null;
                 }
                 UpdateSessionInfo();
@@ -735,7 +735,7 @@ namespace Prisc.UI
             // space-pan: save the current tool and enter pan mode while the key is held
             // (skipped while a tool drag is active, §5.4)
             if (IsPanKey(e.Key) && _panPreviousTool == null && !drawingCanvas.IsToolDragActive) {
-                _panPreviousTool = drawingCanvas.Tool;
+                _panPreviousTool = drawingCanvas.CaptureToolState();
                 drawingCanvas.Tool = ToolType.None;
             }
 
@@ -807,8 +807,14 @@ namespace Prisc.UI
             // Pan (Space) and Selection (Escape) never get here: both keys are handled above.
             if (ToolShortcuts.TryGetValue(e.Key, out var tool)) {
                 e.Handled = true;
-                SelectToolExecuted(tool.ToString());
+                // a held key picks its tool up again but does not flick the lock on and off
+                if (!isRepeat || tool != drawingCanvas.Tool)
+                    SelectToolExecuted(tool.ToString());
             }
+
+            // likewise a held Enter on a focused tool button, which clicks it on every repeat
+            if (e.Key == Key.Enter && isRepeat && _generatedToolControls.Contains(e.Source as Control))
+                e.Handled = true;
         }
 
         private void OnTunnelKeyUp(object sender, KeyEventArgs e)
@@ -817,18 +823,23 @@ namespace Prisc.UI
 
             // restore the saved tool once no pan key (space) remains held
             if (IsPanKey(e.Key) && _panPreviousTool != null && !_pressedKeys.Any(IsPanKey)) {
-                drawingCanvas.Tool = _panPreviousTool.Value;
+                drawingCanvas.RestoreToolState(_panPreviousTool.Value);
                 _panPreviousTool = null;
             }
         }
 
+        /// <summary>A tool's button or bare key: picks the tool up, or, when it is the active one
+        /// already, toggles its lock.</summary>
         private void SelectToolExecuted(object parameter)
         {
             if (drawingCanvas.IsToolDragActive)
                 return;
 
             var tool = (ToolType) Enum.Parse(typeof(ToolType), (string) parameter);
-            drawingCanvas.Tool = tool;
+            if (tool == drawingCanvas.Tool)
+                drawingCanvas.ToggleToolLock();
+            else
+                drawingCanvas.Tool = tool;
         }
 
         // ====================================================================
@@ -1015,6 +1026,8 @@ namespace Prisc.UI
                 ApplyChrome();
             if (e.PropertyName is null or nameof(SettingsEditor.EditorToolbarOverflow))
                 ApplyToolbarOverflow();
+            if (e.PropertyName is null or nameof(SettingsEditor.Tools))
+                drawingCanvas.SyncSavedToolLock();
             if (e.PropertyName is null or nameof(SettingsEditor.ZoomSampling))
                 drawingCanvas.ZoomSampling = _settings.Editor.ZoomSampling;
             if (e.PropertyName is null or nameof(SettingsEditor.CustomImageSavePresets) or nameof(SettingsEditor.DefaultCopyPresetId)
@@ -1084,8 +1097,8 @@ namespace Prisc.UI
             // during a held-key pan the active tool is None but the tool to restore on key-up is
             // saved in _panPreviousTool; if its button is disappearing (hidden via the customize
             // popup), drop it to Pointer so key-up can't reinstate a now-hidden tool
-            if (_panPreviousTool != null && !IsToolVisible(_panPreviousTool.Value))
-                _panPreviousTool = ToolType.Pointer;
+            if (_panPreviousTool != null && !IsToolVisible(_panPreviousTool.Value.Tool))
+                _panPreviousTool = new DrawingCanvas.ToolState(ToolType.Pointer, Locked: false, SavedLock: false);
 
             foreach (var control in _generatedToolControls)
                 ToolBar.Children.Remove(control);
@@ -1135,7 +1148,9 @@ namespace Prisc.UI
 
             ToolStripOverflowMenu.Show(ToolBar, btnMoreTools, entries, picked =>
             {
-                picked.Button.PerformClick();
+                // picking the tool in hand from the menu only pins it; a click would toggle its lock
+                if (picked.Key != drawingCanvas.Tool.ToString())
+                    picked.Button.PerformClick();
                 _settings.Editor.PinnedOverflowTool = picked.Key;
                 ToolBar.PinnedChild = picked.Button;
                 TrySaveSettings();
@@ -1177,6 +1192,8 @@ namespace Prisc.UI
             // ToolTypeConverter, checked iff the active tool equals this button's tool.
             button.Bind(ToggleButton.IsCheckedProperty, CompiledBinding.Create<DrawingCanvas, ToolType>(c => c.Tool,
                 source: drawingCanvas, mode: BindingMode.OneWay, converter: new ToolTypeConverter(), converterParameter: name));
+            button.Bind(ToolButton.IsLockedProperty, CompiledBinding.Create<DrawingCanvas, bool>(c => c.IsToolLocked,
+                source: drawingCanvas, mode: BindingMode.OneWay));
 
             return button;
         }
@@ -1244,6 +1261,11 @@ namespace Prisc.UI
                 if (Enum.TryParse<ToolType>(e.Key, out var tool))
                     SetToolHidden(tool, !e.IsVisible);
             };
+            customizePopup.LockChanged += (_, e) =>
+            {
+                if (Enum.TryParse<ToolType>(e.Key, out var tool))
+                    SetToolLockDefault(tool, e.IsLocked);
+            };
             customizePopup.Moved += (_, e) => MoveTool(e.Keys, e.FromRow, e.ToRow);
             customizePopup.ResetOrderRequested += (_, _) => ResetToolOrder();
             customizePopup.EditDefaultsRequested += (_, _) => EditToolDefaults();
@@ -1264,8 +1286,21 @@ namespace Prisc.UI
                     x.Tool.ToString(),
                     x.Entry.DisplayName,
                     isVisible: !hidden.Contains(x.Tool),
-                    canHide: x.Tool != ToolType.Pointer)) // the pointer can never be hidden
+                    canHide: x.Tool != ToolType.Pointer, // the pointer can never be hidden
+                    isLocked: DrawingCanvas.CanLockTool(x.Tool) ? IsToolLockedByDefault(x.Tool) : null))
                 .ToList();
+        }
+
+        private bool IsToolLockedByDefault(ToolType tool)
+            => _settings.Editor.Tools.TryGetValue(tool, out var s) && s is { Locked: true };
+
+        /// <summary>Saves whether the tool starts out locked. Every open editor's active tool follows
+        /// through the settings change (OnEditorSettingChanged).</summary>
+        private void SetToolLockDefault(ToolType tool, bool locked)
+        {
+            _settings.Editor.GetToolSettings(tool).Locked = locked;
+            _settings.Editor.NotifyToolSettingsChanged();
+            TrySaveSettings();
         }
 
         private void SetToolHidden(ToolType tool, bool hide)

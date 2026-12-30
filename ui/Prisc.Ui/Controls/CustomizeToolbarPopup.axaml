@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--  The editors' "Customize toolbar" flyout, shared by both of them: the tool rows with
-          their show/hide checkboxes and reorder grips, the chrome picker, and the reset buttons.
+          their show/hide checkboxes, reorder grips and padlocks, the chrome picker, and the reset buttons.
           Everything about WHICH tools there are, and what a change means, belongs to the host —
           this control asks for a list and reports what the user did to it (see the events in
           CustomizeToolbarPopup.axaml.cs).
@@ -44,6 +44,13 @@
                         <Setter Property="Margin" Value="4,0,4,4" />
                         <Setter Property="FontSize" Value="11" />
                         <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+                    </Style>
+                    <!--  The row icon button's own veils are white, for the dark editor chrome.  -->
+                    <Style Selector="Button.lockToggle:pointerover /template/ Border#_bg">
+                        <Setter Property="Background" Value="{DynamicResource SemiColorFill1}" />
+                    </Style>
+                    <Style Selector="Button.lockToggle:pressed /template/ Border#_bg">
+                        <Setter Property="Background" Value="{DynamicResource SemiColorFill2}" />
                     </Style>
                 </Grid.Styles>
 
