@@ -5,6 +5,7 @@ pub(crate) mod audio_input;
 pub(crate) mod audio_output;
 pub(crate) mod devices;
 pub(crate) mod dylib;
+pub(crate) mod file_manager;
 pub(crate) mod gpu;
 pub(crate) mod idle;
 pub(crate) mod permissions;

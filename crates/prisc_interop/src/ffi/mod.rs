@@ -27,7 +27,8 @@ pub mod system;
 pub mod cursor;
 pub mod window;
 
-// IPC child and process (4.4)
+// IPC child, process and file manager (4.4)
+pub mod file_manager;
 pub mod ipc;
 pub mod package;
 pub mod process;

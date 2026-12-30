@@ -336,6 +336,29 @@ namespace Prisc.Interop
         internal static extern long prisc_last_error_code();
 
         /// <summary>
+        ///  Shows the UTF-8 absolute path `path` (a file or a directory) in the OS file manager: its parent
+        ///  folder open, the item selected.
+        ///  - Windows: `SHOpenFolderAndSelectItems`, which brings an Explorer window already open on the
+        ///    folder to the front and moves its selection, and opens a window only when there is none. When
+        ///    the shell refuses, `explorer.exe /select` is started instead, which always opens a new one.
+        ///  - macOS: `open -R` (Finder).
+        ///  - Linux: `org.freedesktop.FileManager1.ShowItems` over D-Bus; without a file manager that
+        ///    answers it, `xdg-open` on the parent folder, with nothing selected.
+        ///
+        ///  Can take seconds when the file manager is slow or the path is on a network drive, so a UI
+        ///  thread should not wait for it.
+        ///
+        ///  Status: `PRISC_OK`; `PRISC_S_NONE` when nothing exists at `path` (nothing is opened);
+        ///  `PRISC_E_INVALID_ARG` for a null pointer with a length, text that is not UTF-8, a NUL in `path`,
+        ///  or an empty or relative path; `PRISC_E_OS` with the OS code when the file manager could not be
+        ///  asked; `PRISC_E_UNSUPPORTED` on any other OS.
+        ///
+        ///  Thread: any thread; the crate scopes its own COM apartment for the duration of the call.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "prisc_file_manager_reveal", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int prisc_file_manager_reveal(byte* path, nuint len);
+
+        /// <summary>
         ///  Parses UTF-8 gesture text with the one gesture grammar (`Gesture::from_str`): '+'-separated
         ///  parts, trimmed, empty parts dropped; the last is a key name, alias or label ("PrintScreen",
         ///  "Snapshot", "PrtScr"), every earlier one a modifier name or shorthand ("Control", "Ctrl",
