@@ -39,10 +39,13 @@ namespace Prisc.Drawing.Effects
         public bool Contains(Point imagePoint) =>
             Region.ToRect().Contains(imagePoint) && this[(int)Math.Floor(imagePoint.X), (int)Math.Floor(imagePoint.Y)] >= 128;
 
-        /// <summary>The coverage of <paramref name="area"/>, which may reach outside the mask.</summary>
-        public byte[] CopyCoverage(PixelRect area)
+        /// <summary>The coverage of <paramref name="area"/>, which may reach outside the mask, copied
+        /// into <paramref name="target"/> or a new array.</summary>
+        public byte[] CopyCoverage(PixelRect area, byte[] target = null)
         {
-            var copy = new byte[area.Width * area.Height];
+            var copy = target ?? new byte[area.Width * area.Height];
+            if (target != null)
+                Array.Clear(target, 0, area.Width * area.Height);
             var shared = EffectSurface.Intersect(area, Region);
             for (int y = shared.Y; y < shared.Bottom; y++)
                 Buffer.BlockCopy(_coverage, (y - Region.Y) * Region.Width + shared.X - Region.X,

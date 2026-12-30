@@ -9,25 +9,26 @@ namespace Prisc.Drawing.Rendering
         // below this many pixels the threads cost more than they save
         private const int ParallelPixels = 256 * 1024;
 
-        // columns blurred together, so that a vertical pass still reads memory row by row
-        private const int ColumnBlock = 64;
+        // bytes of a row blurred together, so that a vertical pass still reads memory row by row
+        private const int ColumnBlock = 256;
 
         /// <summary>
         /// 3 successive box blurs ≈ gaussian (standard boxesForGauss derivation), in place, over
-        /// 4 interleaved 8-bit channels. Channels are blurred independently, which is only correct
-        /// for premultiplied color. Samples outside the pixels repeat the nearest edge pixel, so an
-        /// opaque image stays opaque up to its edge.
+        /// <paramref name="channels"/> interleaved 8-bit channels. Channels are blurred independently,
+        /// which is only correct for premultiplied color. Samples outside the pixels repeat the
+        /// nearest edge pixel, so an opaque image stays opaque up to its edge.
         /// </summary>
-        internal static void Blur3(byte[] data, int w, int h, double sigma)
+        internal static void Blur3(byte[] data, int w, int h, double sigma, int channels = 4)
         {
-            var tmp = new byte[data.Length];
+            var stride = w * channels;
+            var tmp = new byte[stride * h];
             foreach (var size in BoxesForGauss(sigma, 3))
             {
                 var r = (size - 1) / 2;
                 if (r <= 0) continue;
-                For(h, w * h, y => BlurRow(data, tmp, y * w * 4, w, r));
-                For((w + ColumnBlock - 1) / ColumnBlock, w * h,
-                    b => BlurColumns(tmp, data, b * ColumnBlock * 4, Math.Min(ColumnBlock, w - b * ColumnBlock) * 4, w * 4, h, r));
+                For(h, w * h, y => BlurRow(data, tmp, y * stride, w, r, channels));
+                For((stride + ColumnBlock - 1) / ColumnBlock, w * h,
+                    b => BlurColumns(tmp, data, b * ColumnBlock, Math.Min(ColumnBlock, stride - b * ColumnBlock), stride, h, r));
             }
         }
 
@@ -57,26 +58,26 @@ namespace Prisc.Drawing.Rendering
         // sum / div as a multiply and shift, exact for sums up to 255 * div with div below 65536
         private static ulong Reciprocal(int div) => (1UL << 40) / (ulong)div + 1;
 
-        private static void BlurRow(byte[] src, byte[] dst, int start, int w, int r)
+        private static void BlurRow(byte[] src, byte[] dst, int start, int w, int r, int channels)
         {
             var scale = Reciprocal(2 * r + 1);
-            for (int c = 0; c < 4; c++)
+            for (int c = 0; c < channels; c++)
             {
                 var first = start + c;
-                var last = first + (w - 1) * 4;
+                var last = first + (w - 1) * channels;
 
                 // the window around x = -1, all of whose left half is the edge pixel
                 var sum = src[first] * (r + 1);
                 for (int k = 0; k < Math.Min(r, w); k++)
-                    sum += src[first + k * 4];
+                    sum += src[first + k * channels];
                 if (r > w)
                     sum += src[last] * (r - w);
 
                 for (int x = 0; x < w; x++)
                 {
-                    sum += src[x + r < w ? first + (x + r) * 4 : last];
-                    sum -= src[x - r - 1 >= 0 ? first + (x - r - 1) * 4 : first];
-                    dst[first + x * 4] = (byte)(((ulong)sum * scale) >> 40);
+                    sum += src[x + r < w ? first + (x + r) * channels : last];
+                    sum -= src[x - r - 1 >= 0 ? first + (x - r - 1) * channels : first];
+                    dst[first + x * channels] = (byte)(((ulong)sum * scale) >> 40);
                 }
             }
         }
@@ -85,7 +86,7 @@ namespace Prisc.Drawing.Rendering
         private static void BlurColumns(byte[] src, byte[] dst, int start, int width, int stride, int h, int r)
         {
             var scale = Reciprocal(2 * r + 1);
-            Span<int> sums = stackalloc int[ColumnBlock * 4];
+            Span<int> sums = stackalloc int[ColumnBlock];
             sums = sums.Slice(0, width);
 
             var first = src.AsSpan(start, width);

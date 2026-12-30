@@ -161,6 +161,128 @@ namespace Prisc.Drawing.Effects
             }
         }
 
+        /// <summary>
+        /// Does to a mask what <see cref="Apply"/> does to the image, as if the mask were a gray image
+        /// that is black outside <paramref name="area"/>. Only the pixels under this obscure are
+        /// worked on. <paramref name="filtered"/> is raised to how much of each pixel that changed.
+        /// </summary>
+        internal void ApplyToMask(byte[] mask, byte[] filtered, PixelRect area, EffectSurface surface)
+        {
+            var bounds = EffectSurface.Intersect(surface.Clip(GetBounds()), area);
+            if (bounds.Width == 0)
+                return;
+
+            var inside = GetCoverage(bounds);
+            var obscured = Mode switch
+            {
+                ObscureMode.Mosaic => MosaicMask(mask, area, bounds, surface),
+                ObscureMode.Blur => BlurMask(mask, area, bounds, surface),
+                ObscureMode.Solid => AverageMask(mask, area, bounds, inside),
+                _ => throw new InvalidOperationException("Unknown obscure mode."),
+            };
+
+            for (int y = 0; y < bounds.Height; y++)
+            {
+                var at = (bounds.Y - area.Y + y) * area.Width + bounds.X - area.X;
+                for (int i = y * bounds.Width, end = i + bounds.Width; i < end; i++, at++)
+                {
+                    int c = inside[i];
+                    if (c == 0)
+                        continue;
+                    mask[at] = (byte)((mask[at] * (255 - c) + obscured[i] * c + 127) / 255);
+                    filtered[at] = Math.Max(filtered[at], (byte)c);
+                }
+            }
+        }
+
+        // the same grid and samples as ApplyMosaic
+        private byte[] MosaicMask(byte[] mask, PixelRect area, PixelRect bounds, EffectSurface surface)
+        {
+            // per pixel of the bounds along one axis: its cell, and what a cell samples there
+            static (int[] Cells, (int At, double Share)[] Samples) Grid(int size, double radius, int from, int length)
+            {
+                var count = Math.Max(1, (int)Math.Round(size / radius));
+                var cells = new int[length];
+                for (int i = 0; i < length; i++)
+                    cells[i] = Math.Min(count - 1, (int)((from + i + 0.5) * count / size));
+
+                var first = cells[0];
+                var samples = new (int, double)[cells[length - 1] - first + 1];
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    var center = (first + i + 0.5) * size / count - 0.5;
+                    samples[i] = ((int)Math.Floor(center), center - Math.Floor(center));
+                }
+
+                for (int i = 0; i < length; i++)
+                    cells[i] -= first;
+                return (cells, samples);
+            }
+
+            double At(int x, int y)
+            {
+                x = Math.Clamp(x, 0, surface.Width - 1) - area.X;
+                y = Math.Clamp(y, 0, surface.Height - 1) - area.Y;
+                return x < 0 || y < 0 || x >= area.Width || y >= area.Height ? 0 : mask[y * area.Width + x];
+            }
+
+            var (columns, across) = Grid(surface.Width, Radius, bounds.X, bounds.Width);
+            var (rows, down) = Grid(surface.Height, Radius, bounds.Y, bounds.Height);
+            var values = new byte[across.Length * down.Length];
+            for (int y = 0; y < down.Length; y++)
+            {
+                for (int x = 0; x < across.Length; x++)
+                {
+                    var (sx, tx) = across[x];
+                    var (sy, ty) = down[y];
+                    var top = At(sx, sy) * (1 - tx) + At(sx + 1, sy) * tx;
+                    var bottom = At(sx, sy + 1) * (1 - tx) + At(sx + 1, sy + 1) * tx;
+                    values[y * across.Length + x] = (byte)Math.Round(top * (1 - ty) + bottom * ty);
+                }
+            }
+
+            var result = new byte[bounds.Width * bounds.Height];
+            for (int y = 0; y < bounds.Height; y++)
+                for (int x = 0; x < bounds.Width; x++)
+                    result[y * bounds.Width + x] = values[rows[y] * across.Length + columns[x]];
+            return result;
+        }
+
+        // the same neighborhood as ApplyBlur
+        private byte[] BlurMask(byte[] mask, PixelRect area, PixelRect bounds, EffectSurface surface)
+        {
+            var sigma = Math.Min(Radius, 2000);
+            var region = surface.Clip(GetBounds((int)Math.Ceiling(sigma * 3) + 1));
+            var gray = new byte[region.Width * region.Height];
+            var shared = EffectSurface.Intersect(region, area);
+            for (int y = shared.Y; y < shared.Bottom; y++)
+                Buffer.BlockCopy(mask, (y - area.Y) * area.Width + shared.X - area.X,
+                                 gray, (y - region.Y) * region.Width + shared.X - region.X, shared.Width);
+            BoxBlur.Blur3(gray, region.Width, region.Height, sigma, 1);
+
+            var result = new byte[bounds.Width * bounds.Height];
+            for (int y = 0; y < bounds.Height; y++)
+                Buffer.BlockCopy(gray, (bounds.Y - region.Y + y) * region.Width + bounds.X - region.X,
+                                 result, y * bounds.Width, bounds.Width);
+            return result;
+        }
+
+        // a solid area keeps nothing of what is under it but its average
+        private static byte[] AverageMask(byte[] mask, PixelRect area, PixelRect bounds, byte[] inside)
+        {
+            long sum = 0, weight = 0;
+            for (int i = 0; i < inside.Length; i++)
+            {
+                var at = (bounds.Y - area.Y + i / bounds.Width) * area.Width + bounds.X - area.X + i % bounds.Width;
+                sum += (long)mask[at] * inside[i];
+                weight += inside[i];
+            }
+
+            var result = new byte[inside.Length];
+            Array.Fill(result, weight == 0 ? (byte)0 : (byte)(sum / weight));
+            return result;
+        }
+
         // Where the image is translucent the blend mode has to be Src: the hidden pixels must be
         // replaced, not blended with. The clip's antialiased edge still mixes the two, as a shape's edge does.
         private void DrawInside(SKCanvas canvas, SKImage image, SKRect target, SKBlendMode mode)

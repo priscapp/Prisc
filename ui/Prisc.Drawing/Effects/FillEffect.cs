@@ -65,16 +65,28 @@ namespace Prisc.Drawing.Effects
                 foreach (var obscure in filters)
                     area = Union(area, surface.Clip(obscure.GetBounds(1)));
 
-            var coverage = mask.CopyCoverage(area);
-            byte[] filtered = null;
-            if (filters != null)
+            // both from the pool: a fill is often the size of the image, and this runs every frame of a drag
+            var count = area.Width * area.Height;
+            var coverage = ArrayPool<byte>.Shared.Rent(count);
+            var filtered = filters != null ? ArrayPool<byte>.Shared.Rent(count) : null;
+            try
             {
-                filtered = new byte[coverage.Length];
-                foreach (var obscure in filters)
-                    PutThrough(obscure, coverage, filtered, area, surface);
-            }
+                mask.CopyCoverage(area, coverage);
+                if (filters != null)
+                {
+                    Array.Clear(filtered, 0, count);
+                    foreach (var obscure in filters)
+                        obscure.ApplyToMask(coverage, filtered, area, surface);
+                }
 
-            Paint(surface, area, coverage, filtered);
+                Paint(surface, area, coverage, filtered);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(coverage);
+                if (filtered != null)
+                    ArrayPool<byte>.Shared.Return(filtered);
+            }
         }
 
         private static PixelRect Union(PixelRect a, PixelRect b)
@@ -82,60 +94,6 @@ namespace Prisc.Drawing.Effects
             if (b.Width == 0) return a;
             int x0 = Math.Min(a.X, b.X), y0 = Math.Min(a.Y, b.Y);
             return new PixelRect(x0, y0, Math.Max(a.Right, b.Right) - x0, Math.Max(a.Bottom, b.Bottom) - y0);
-        }
-
-        // treats the coverage as a gray image and obscures that; filtered collects where it happened
-        private static void PutThrough(ObscureEffect obscure, byte[] coverage, byte[] filtered, PixelRect area, EffectSurface surface)
-        {
-            var inside = obscure.GetCoverage(area);
-            for (int i = 0; i < filtered.Length; i++)
-                filtered[i] = Math.Max(filtered[i], inside[i]);
-
-            if (obscure.Mode == ObscureMode.Solid)
-            {
-                // a solid area keeps nothing of what is under it but its average
-                long sum = 0, weight = 0;
-                for (int i = 0; i < inside.Length; i++)
-                {
-                    sum += (long)coverage[i] * inside[i];
-                    weight += inside[i];
-                }
-
-                var mean = weight == 0 ? 0 : (int)(sum / weight);
-                for (int i = 0; i < inside.Length; i++)
-                    if (inside[i] != 0)
-                        coverage[i] = (byte)((coverage[i] * (255 - inside[i]) + mean * inside[i] + 127) / 255);
-                return;
-            }
-
-            var length = surface.Width * surface.Height * 4;
-            var pixels = ArrayPool<byte>.Shared.Rent(length);
-            try
-            {
-                Array.Clear(pixels, 0, length);
-                var gray = new EffectSurface(pixels, surface.Width, surface.Height);
-                for (int i = 3; i < length; i += 4)
-                    pixels[i] = 255;
-                for (int y = 0; y < area.Height; y++)
-                {
-                    var to = (area.Y + y) * gray.Stride + area.X * 4;
-                    for (int x = 0; x < area.Width; x++, to += 4)
-                        pixels[to] = pixels[to + 1] = pixels[to + 2] = coverage[y * area.Width + x];
-                }
-
-                obscure.Apply(gray);
-
-                for (int y = 0; y < area.Height; y++)
-                {
-                    var from = (area.Y + y) * gray.Stride + area.X * 4;
-                    for (int x = 0; x < area.Width; x++, from += 4)
-                        coverage[y * area.Width + x] = pixels[from];
-                }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(pixels);
-            }
         }
 
         private void Paint(EffectSurface surface, PixelRect area, byte[] coverage, byte[] filtered)

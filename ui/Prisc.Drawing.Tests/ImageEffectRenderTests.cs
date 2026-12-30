@@ -354,6 +354,43 @@ namespace Prisc.Drawing.Tests
             Assert.InRange(Contrast(img.GetComposite(), 25, 24, 56), 0, limit);
         }
 
+        [AvaloniaTheory]
+        [InlineData(ObscureMode.Mosaic, 1)]
+        [InlineData(ObscureMode.Mosaic, 13.7)]
+        [InlineData(ObscureMode.Blur, 1)]
+        [InlineData(ObscureMode.Blur, 13.7)]
+        public void ObscuringAMask_IsLikeObscuringAGrayImage(ObscureMode mode, double radius)
+        {
+            // no pixel lies exactly between two cells of the mosaic, which could go either way
+            const int w = 130, h = 97;
+            var area = new PixelRect(0, 10, 120, 75); // the mask; the image is black around it
+            foreach (var obscure in new[] { Obscure(20.3, 30.6, 60.2, 40.7, mode, radius), Obscure(-20, -15, 90, 70, mode, radius), Obscure(70, 50, 100, 100, mode, radius) })
+            {
+                var gray = new EffectSurface(new byte[w * h * 4], w, h);
+                var mask = new byte[area.Width * area.Height];
+                for (int y = 0; y < h; y++)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        var inMask = x < area.Right && y >= area.Y && y < area.Bottom;
+                        var v = inMask ? Noise(x, y).R : (byte)0;
+                        gray.Pixels.AsSpan((y * w + x) * 4, 3).Fill(v);
+                        gray.Pixels[(y * w + x) * 4 + 3] = 255;
+                        if (inMask)
+                            mask[(y - area.Y) * area.Width + x - area.X] = v;
+                    }
+                }
+
+                obscure.Apply(gray);
+                obscure.ApplyToMask(mask, new byte[mask.Length], area, gray);
+                for (int i = 0; i < mask.Length; i++)
+                {
+                    var expected = gray.Pixels[((i / area.Width + area.Y) * w + i % area.Width + area.X) * 4];
+                    Assert.InRange(mask[i], expected - 2, expected + 2);
+                }
+            }
+        }
+
         [AvaloniaFact]
         public void FillMadeOverAHiddenObscure_IsProtected_OnceTheObscureShows()
         {
