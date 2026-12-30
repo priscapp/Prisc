@@ -14,6 +14,14 @@ namespace Prisc.Drawing.Effects
     {
         private const string KindProperty = "kind";
 
+        // only on an unknown effect, see UnknownEffect.Recovered
+        private const string RecoveredProperty = "recovered";
+
+        /// <summary>The "kind" of a saved element, or null if it has none.</summary>
+        internal static string GetKindName(JsonElement element) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(KindProperty, out var name) &&
+            name.ValueKind == JsonValueKind.String ? name.GetString() : null;
+
         public override ImageEffect[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             using var document = JsonDocument.ParseValue(ref reader);
@@ -33,8 +41,7 @@ namespace Prisc.Drawing.Effects
             if (element.ValueKind != JsonValueKind.Object)
                 return new UnknownEffect(element.Clone()) { Id = null };
 
-            if (element.TryGetProperty(KindProperty, out var name) && name.ValueKind == JsonValueKind.String &&
-                ImageEffectKinds.ByName(name.GetString()) is { } kind)
+            if (ImageEffectKinds.ByName(GetKindName(element)) is { } kind)
             {
                 try
                 {
@@ -51,6 +58,7 @@ namespace Prisc.Drawing.Effects
             {
                 Id = element.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null,
                 Hidden = element.TryGetProperty("hidden", out var hidden) && hidden.ValueKind == JsonValueKind.True,
+                Recovered = element.TryGetProperty(RecoveredProperty, out var recovered) && recovered.ValueKind == JsonValueKind.True,
             };
         }
 
@@ -75,7 +83,7 @@ namespace Prisc.Drawing.Effects
             writer.WriteEndArray();
         }
 
-        // as found, except for the two things that can be changed here
+        // as found, except for what can be changed here
         private static void WriteUnknown(Utf8JsonWriter writer, UnknownEffect effect)
         {
             if (effect.Raw.ValueKind != JsonValueKind.Object)
@@ -87,8 +95,11 @@ namespace Prisc.Drawing.Effects
             writer.WriteStartObject();
             writer.WriteString("id", effect.Id);
             writer.WriteBoolean("hidden", effect.Hidden);
+            if (effect.Recovered)
+                writer.WriteBoolean(RecoveredProperty, true);
             foreach (var property in effect.Raw.EnumerateObject())
-                if (!property.NameEquals("id") && !property.NameEquals("hidden"))
+                if (!property.NameEquals("id") && !property.NameEquals("hidden") &&
+                    !(effect.Recovered && property.NameEquals(RecoveredProperty)))
                     property.WriteTo(writer);
             writer.WriteEndObject();
         }

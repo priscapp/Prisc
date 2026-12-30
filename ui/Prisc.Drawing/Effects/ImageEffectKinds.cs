@@ -14,10 +14,12 @@ namespace Prisc.Drawing.Effects
     /// own record.</summary>
     public static class ImageEffectKinds
     {
+        internal const string ObscureName = "obscure";
+
         public static readonly ImageEffectKind[] All =
         {
             new("cursor", typeof(CursorEffect), "Cursor", "IconCursorArrow"),
-            new("obscure", typeof(ObscureEffect), "Obscure", "IconToolPixelate",
+            new(ObscureName, typeof(ObscureEffect), "Obscure", "IconToolPixelate",
                 new EffectSetting(Skill.BlurRadius, e => ((ObscureEffect)e).BlurRadius,
                                   (e, v) => (ObscureEffect)e with { BlurRadius = (double)v }),
                 new EffectSetting(Skill.ObscureMode, e => ((ObscureEffect)e).Mode,

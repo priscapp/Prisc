@@ -638,13 +638,26 @@ namespace Prisc.Drawing.Graphics
             var effects = new List<ImageEffect>(_effects ?? Array.Empty<ImageEffect>());
 
             // a list that could not be read completely may have lost an obscure; the legacy field
-            // still knows about it
+            // still knows about it. One it does not account for leaves the image blacked out.
             if (_effects == null || effects.Any(e => e is UnknownEffect))
             {
                 var known = effects.OfType<ObscureEffect>().Select(o => o.ToShape()).ToArray();
                 for (int i = 0; i < shapes.Length; i++)
                     if (!known.Contains(shapes[i]))
                         effects.Add(ObscureEffect.FromShape(shapes[i]) with { Id = "legacy-" + (i + 1) });
+
+                // by count, so that two obscures over the same area still count as two
+                var unclaimed = shapes.ToList();
+                foreach (var shape in known)
+                    unclaimed.Remove(shape);
+                for (int i = 0, left = unclaimed.Count; i < effects.Count && left > 0; i++)
+                {
+                    if (effects[i] is UnknownEffect { FailsClosed: true } lost)
+                    {
+                        effects[i] = lost with { Recovered = true };
+                        left--;
+                    }
+                }
             }
 
             _effects = WithCursor(WithUniqueIds(effects));

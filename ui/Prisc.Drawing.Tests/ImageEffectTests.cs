@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -227,8 +228,56 @@ namespace Prisc.Drawing.Tests
             Assert.Equal(img.ObscuredShapes[0], Assert.IsType<ObscureEffect>(loaded.Effects[2]).ToShape());
             Assert.Equal(3, loaded.Effects.Count);
 
-            // saved and loaded again it does not multiply
-            Assert.Equal(Ids(loaded), Ids(RoundTrip(loaded)));
+            // saved and loaded again it does not multiply, and is still accounted for
+            Assert.False(loaded.Effects[0].FailsClosed);
+            var again = RoundTrip(loaded);
+            Assert.Equal(Ids(loaded), Ids(again));
+            Assert.False(again.Effects[0].FailsClosed);
+        }
+
+        [AvaloniaTheory]
+        [InlineData("[]")]
+        [InlineData("null")]
+        [InlineData(null)] // the field is missing
+        public void DamagedObscure_NotInTheLegacyShapesEither_BlacksOutTheImage(string legacy)
+        {
+            using var files = new EffectFixture();
+            var img = files.Image(60, 40, Noise);
+            img.AddEffect(Obscure(5, 5, 20, 20));
+            var json = ToJson(img);
+            json["effects"]![0]!["mode"] = "Swirl";
+            json.Remove("obscuredShapes");
+            if (legacy != null)
+                json["obscuredShapes"] = JsonNode.Parse(legacy);
+
+            foreach (var loaded in new[] { FromJson(json), RoundTrip(FromJson(json)) })
+            {
+                Assert.Equal("Unreadable obscured area", Assert.Single(loaded.Effects).DisplayName);
+                Assert.Null(loaded.GetComposite());
+                foreach (var v in MemoryMarshal.Cast<byte, uint>(Pixels(Export(loaded))))
+                    Assert.Equal(0xFF000000, v);
+            }
+
+            // the user can still decide to see the image
+            var opened = FromJson(json);
+            opened.Effects[0].SetVisible(opened, false);
+            Assert.Same(opened.ImageSource, opened.GetComposite());
+            opened.Effects[0].Delete(opened);
+            Assert.Same(opened.ImageSource, opened.GetComposite());
+        }
+
+        [AvaloniaFact]
+        public void DamagedObscure_OverTheSameAreaAsAnother_IsAccountedFor()
+        {
+            var img = NewImage();
+            img.AddEffect(Obscure(1, 2, 3, 4));
+            img.AddEffect(Obscure(1, 2, 3, 4));
+            var json = ToJson(img);
+            json["effects"]![1]!["mode"] = "Swirl";
+            Assert.All(FromJson(json).Effects.OfType<UnknownEffect>(), e => Assert.False(e.FailsClosed));
+
+            json["obscuredShapes"]!.AsArray().RemoveAt(0); // now the one left is the other's
+            Assert.True(FromJson(json).Effects[1].FailsClosed);
         }
 
         [AvaloniaTheory]
