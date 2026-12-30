@@ -158,6 +158,12 @@ namespace Prisc.Util
             light["PriscNavSelectedBrush"] = new SolidColorBrush(lightRamp[1]);
             dark["PriscNavSelectedBrush"] = new SolidColorBrush(darkRamp[5], 0.4);
 
+            // the tab a locked tool slides out from under its accent-filled button; it sits against
+            // that fill rather than the window, so it is the same in both themes
+            var (lockFill, lockInk) = AccentColors.LockColors(accent);
+            light["PriscToolLockBrush"] = dark["PriscToolLockBrush"] = new SolidColorBrush(lockFill);
+            light["PriscToolLockInkBrush"] = dark["PriscToolLockInkBrush"] = new SolidColorBrush(lockInk);
+
             app.Resources.ThemeDictionaries[ThemeVariant.Light] = light;
             app.Resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
 

@@ -1,6 +1,9 @@
 using System;
 using System.Globalization;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
@@ -9,6 +12,14 @@ namespace Prisc.UI.Controls
 {
     public class ToolButton : ToggleButton
     {
+        /// <summary>How far the lock tab reaches past the button's right edge.</summary>
+        public const double LockTabExtent = 16;
+
+        private static readonly TimeSpan LockAnimationDuration = TimeSpan.FromMilliseconds(140);
+
+        private Border _lockTab;
+        private Border _lockBadge;
+
         public static readonly StyledProperty<Geometry> IconPathProperty =
             AvaloniaProperty.Register<ToolButton, Geometry>(nameof(IconPath));
 
@@ -46,9 +57,109 @@ namespace Prisc.UI.Controls
             set => SetValue(ShowProgressProperty, value);
         }
 
+        /// <summary>The tool this button selects is locked (stays active after use). Shown only while
+        /// the button is checked: a tab with a padlock slides out to the right from underneath it,
+        /// or, where another button sits there (<see cref="DockAndWrapPanel.HasNeighborAtRightProperty"/>),
+        /// a small padlock badge appears in its corner. Neither takes part in layout.</summary>
+        public static readonly StyledProperty<bool> IsLockedProperty =
+            AvaloniaProperty.Register<ToolButton, bool>(nameof(IsLocked));
+
+        public bool IsLocked
+        {
+            get => GetValue(IsLockedProperty);
+            set => SetValue(IsLockedProperty, value);
+        }
+
+        /// <summary>Fill of the lock tab and badge.</summary>
+        public static readonly StyledProperty<IBrush> LockBackgroundProperty =
+            AvaloniaProperty.Register<ToolButton, IBrush>(nameof(LockBackground));
+
+        public IBrush LockBackground
+        {
+            get => GetValue(LockBackgroundProperty);
+            set => SetValue(LockBackgroundProperty, value);
+        }
+
+        /// <summary>Ink of the padlock on them.</summary>
+        public static readonly StyledProperty<IBrush> LockForegroundProperty =
+            AvaloniaProperty.Register<ToolButton, IBrush>(nameof(LockForeground));
+
+        public IBrush LockForeground
+        {
+            get => GetValue(LockForegroundProperty);
+            set => SetValue(LockForegroundProperty, value);
+        }
+
+        // 0 (tucked away) to 1 (fully out), animated
+        private static readonly StyledProperty<double> LockRevealProperty =
+            AvaloniaProperty.Register<ToolButton, double>("LockReveal");
+
         static ToolButton()
         {
             ControlThemes.EnsureRegistered();
+        }
+
+        protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
+        {
+            base.OnApplyTemplate(e);
+            _lockTab = e.NameScope.Find<Border>("PART_LockTab");
+            _lockBadge = e.NameScope.Find<Border>("PART_LockBadge");
+            UpdateLockVisuals();
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+
+            if (change.Property == IsLockedProperty || change.Property == IsCheckedProperty)
+            {
+                var reveal = IsLocked && IsChecked == true ? 1d : 0d;
+                // most buttons never lock, so only one that does gets a transition
+                if (reveal > 0 && Transitions == null)
+                    Transitions = new Transitions
+                    {
+                        new DoubleTransition { Property = LockRevealProperty, Duration = LockAnimationDuration, Easing = new CubicEaseOut() },
+                    };
+                SetValue(LockRevealProperty, reveal);
+                UpdateLockVisuals();
+            }
+            else if (change.Property == LockRevealProperty || change.Property == CornerRadiusProperty
+                     || change.Property == BoundsProperty || change.Property == DockAndWrapPanel.HasNeighborAtRightProperty)
+            {
+                UpdateLockVisuals();
+            }
+        }
+
+        /// <summary>Places the tab and the badge. Opacity, transforms and hit testing only, since the
+        /// neighbor flag changes during arrange.</summary>
+        private void UpdateLockVisuals()
+        {
+            if (_lockTab == null || _lockBadge == null)
+                return;
+
+            // a button that is no longer the active one looks normal at once, with nothing sliding
+            // back behind a face that has lost its fill
+            var reveal = IsChecked == true ? GetValue(LockRevealProperty) : 0;
+            var useBadge = DockAndWrapPanel.GetHasNeighborAtRight(this);
+
+            _lockTab.Opacity = !useBadge && reveal > 0 ? 1 : 0;
+            _lockTab.IsHitTestVisible = !useBadge && IsLocked && reveal > 0;
+            _lockBadge.Opacity = useBadge ? reveal : 0;
+
+            if (reveal <= 0)
+                return;
+
+            // the tab is the button's own shape shifted right, so what shows is its right end
+            var offset = reveal * LockTabExtent;
+            _lockTab.RenderTransform = new TranslateTransform(offset, 0);
+            _lockBadge.RenderTransform = new ScaleTransform(reveal, reveal);
+
+            // The square chrome's checked fill is translucent, so the tab is cut off at the button's
+            // edge rather than left to show through. A rounded button's fill is opaque, and its
+            // corners need the tab behind them.
+            _lockTab.Clip = CornerRadius == default
+                ? new RectangleGeometry(new Rect(Math.Max(0, _lockTab.Bounds.Width - offset), 0, offset, _lockTab.Bounds.Height))
+                : null;
         }
 
         protected override void Toggle()
