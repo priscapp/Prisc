@@ -66,8 +66,8 @@ namespace Prisc.Drawing.Rendering
                 TextKey = null;
             }
 
-            // ImageCache has no slots here: GraphicImage owns _imageSource/_imageObscured and
-            // clears them itself (setter side-effects today; OnFieldsRestored after WP3c).
+            // ImageCache has no slots here: GraphicImage owns its decoded source and composed
+            // effects and tracks what they were made from itself.
         }
 
         /// <summary>

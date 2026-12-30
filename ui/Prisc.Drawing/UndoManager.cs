@@ -289,7 +289,7 @@ namespace Prisc.Drawing
             return Array.Empty<KeyValuePair<string, JsonNode>>();
         }
 
-        private static void DiffChildren(string path, JsonNode prevEl, JsonNode nextEl, SortedSet<string> changes)
+        internal static void DiffChildren(string path, JsonNode prevEl, JsonNode nextEl, SortedSet<string> changes)
         {
             var prevChildren = GetNamedChildren(prevEl);
             var nextChildren = GetNamedChildren(nextEl);
@@ -1013,6 +1013,13 @@ namespace Prisc.Drawing
                     RaiseArgs(img, _editingChangedArgs);
             }
 
+            if (g is GraphicImage { SelectedEffect: not null } withEffect)
+            {
+                withEffect.ResetEffectSelection();
+                if (raise)
+                    RaiseArgs(withEffect, _selectedEffectChangedArgs);
+            }
+
             if (g is GraphicText txt && txt.Editing)
             {
                 SetTextEditing(txt, false);
@@ -1034,6 +1041,7 @@ namespace Prisc.Drawing
 
         private static readonly PropertyChangedEventArgs _bareChangedArgs = new PropertyChangedEventArgs(null);
         private static readonly PropertyChangedEventArgs _isSelectedChangedArgs = new PropertyChangedEventArgs(nameof(GraphicBase.IsSelected));
+        private static readonly PropertyChangedEventArgs _selectedEffectChangedArgs = new PropertyChangedEventArgs(nameof(GraphicImage.SelectedEffect));
         private static readonly PropertyChangedEventArgs _editingChangedArgs = new PropertyChangedEventArgs("Editing");
 
         private static readonly Action<GraphicBase, bool> SetIsSelected =
