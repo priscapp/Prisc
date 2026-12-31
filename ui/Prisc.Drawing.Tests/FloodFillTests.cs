@@ -145,13 +145,20 @@ namespace Prisc.Drawing.Tests
         {
             using var files = new EffectFixture();
             var img = new GraphicImage(WriteText(files, edging), new Rect(0, 0, 260, 60), default);
+            var text = Pixels(img.ImageSource);
             img.AddFill(new Point(3, 3), Color.FromRgb(0, 0, 160), 10, false); // global, to reach inside the letters
             var filled = Pixels(img.GetComposite());
 
             var (light, black) = CountLightAndBlack(filled);
-            Assert.Equal(0, light);
+            // the text renderer is this machine's, so say what it drew
+            Assert.True(light == 0, $"{light} light pixels left:\n" + string.Join("\n", Enumerable.Range(0, filled.Length / 4)
+                .Where(i => filled[i * 4 + 1] > 90 && filled[i * 4 + 2] > 90)
+                .Take(12)
+                .Select(i => $"{i % 260},{i / 260}: " + string.Join(" ", Enumerable.Range(i - 2, 5).Select(n => Rgb(text, n))) + $" became {Rgb(filled, i)}")));
             Assert.InRange(black, 200, 5000); // and the text is still there
         }
+
+        private static string Rgb(byte[] pixels, int i) => $"{pixels[i * 4 + 2]}/{pixels[i * 4 + 1]}/{pixels[i * 4]}";
 
         // with a dark blue fill and black text everything is the fill, the text, or something in
         // between, so nothing light may be left
@@ -207,6 +214,7 @@ namespace Prisc.Drawing.Tests
         [Theory]
         [InlineData(24, true, 0.6, false, 0)]
         [InlineData(24, true, 0.6, true, 0)]
+        [InlineData(24, false, 0.35, false, 0)] // a strong contrast boost
         [InlineData(15, false, 1, false, 0)]
         [InlineData(15, false, 0.6, true, 0)]
         // small strokes run into each other, and a few pixels cannot be told from the text

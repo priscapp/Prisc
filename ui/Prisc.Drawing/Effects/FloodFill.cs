@@ -28,6 +28,10 @@ namespace Prisc.Drawing.Effects
         // the most the share of a color changes from one subpixel to the next in subpixel text
         private const double SubpixelStep = 0.6;
 
+        // the same for the step out of the background, which the contrast boost of a text renderer
+        // stretches more than any other
+        private const double FirstSubpixelStep = 0.75;
+
         /// <param name="pixels">Premultiplied BGRA, <paramref name="width"/> pixels per row.</param>
         /// <param name="bounds">The part of the image that may be filled.</param>
         /// <param name="tolerance">Largest difference in any channel, in percent.</param>
@@ -195,7 +199,7 @@ namespace Prisc.Drawing.Effects
                 if (Math.Max(own.R, Math.Max(own.G, own.B)) - least < 0.04 || least < -0.1)
                     return false;
 
-                static bool Gradual(double u, double v) => Math.Abs(u - v) <= SubpixelStep;
+                static bool Gradual(double u, double v) => Math.Abs(u - v) <= (Math.Min(u, v) < 0.05 ? FirstSubpixelStep : SubpixelStep);
                 if (!Gradual(own.R, own.G) || !Gradual(own.G, own.B))
                     return false;
 
