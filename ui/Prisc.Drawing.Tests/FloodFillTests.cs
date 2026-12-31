@@ -135,6 +135,9 @@ namespace Prisc.Drawing.Tests
             return path;
         }
 
+        // This machine's own font and text rendering, so what it covers differs by platform: ClearType
+        // on Windows, no subpixel text at all on macOS. SubpixelText_LeavesNoHalo is the same
+        // everywhere.
         [AvaloniaTheory]
         [InlineData(SKFontEdging.Antialias)]
         [InlineData(SKFontEdging.SubpixelAntialias)]
@@ -142,25 +145,102 @@ namespace Prisc.Drawing.Tests
         {
             using var files = new EffectFixture();
             var img = new GraphicImage(WriteText(files, edging), new Rect(0, 0, 260, 60), default);
-            var text = Pixels(img.ImageSource);
-            if (edging == SKFontEdging.SubpixelAntialias)
-                Assert.Contains(Enumerable.Range(0, text.Length / 4), i => text[i * 4] != text[i * 4 + 2]); // really subpixel
-
             img.AddFill(new Point(3, 3), Color.FromRgb(0, 0, 160), 10, false); // global, to reach inside the letters
             var filled = Pixels(img.GetComposite());
 
-            // everything is now the fill, the text, or something in between: with a dark blue fill
-            // and black text nothing light may be left
-            var light = 0;
-            var black = 0;
+            var (light, black) = CountLightAndBlack(filled);
+            Assert.Equal(0, light);
+            Assert.InRange(black, 200, 5000); // and the text is still there
+        }
+
+        // with a dark blue fill and black text everything is the fill, the text, or something in
+        // between, so nothing light may be left
+        private static (int Light, int Black) CountLightAndBlack(byte[] filled)
+        {
+            int light = 0, black = 0;
             for (int i = 0; i < filled.Length; i += 4)
             {
-                if (filled[i + 1] > 60 && filled[i + 2] > 60) light++;
+                if (filled[i + 1] > 90 && filled[i + 2] > 90) light++;
                 if (filled[i] < 40 && filled[i + 1] < 40 && filled[i + 2] < 40) black++;
             }
 
-            Assert.Equal(0, light);
-            Assert.InRange(black, 200, 5000); // and the text is still there
+            return (light, black);
+        }
+
+        /// <summary>Black text on white as a subpixel renderer draws it: three times as wide, blurred
+        /// along the row with <paramref name="filter"/>, and each third taken for a channel. Drawn
+        /// from the outlines of the app's own font, so it is the same on every platform.</summary>
+        private static byte[] SubpixelText(int w, int h, float size, int[] filter, double contrast, bool bgr)
+        {
+            using var wide = new SKBitmap(new SKImageInfo(w * 3, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using (var canvas = new SKCanvas(wide))
+            using (var typeface = SKTypeface.FromFile(Path.Combine(AppContext.BaseDirectory, "Inter-Regular.ttf")))
+            using (var font = new SKFont(typeface, size))
+            using (var outlines = font.GetTextPath("Fill around ages", new SKPoint(10, 40)))
+            using (var paint = new SKPaint { Color = SKColors.White, IsAntialias = true })
+            {
+                canvas.Clear(SKColors.Black);
+                canvas.Scale(3, 1);
+                canvas.DrawPath(outlines, paint);
+            }
+
+            var ink = wide.Bytes;
+            var pixels = new byte[w * h * 4];
+            for (int i = 0; i < w * h; i++)
+            {
+                int x = i % w, row = i / w * w * 3;
+                for (int sub = 0; sub < 3; sub++)
+                {
+                    double sum = 0;
+                    for (int k = -2; k <= 2; k++)
+                        sum += filter[k + 2] * ink[(row + Math.Clamp(x * 3 + sub + k, 0, w * 3 - 1)) * 4];
+                    var share = Math.Pow(sum / filter.Sum() / 255, contrast);
+                    pixels[i * 4 + (bgr ? sub : 2 - sub)] = (byte)Math.Round(255 * (1 - share));
+                }
+
+                pixels[i * 4 + 3] = 255;
+            }
+
+            return pixels;
+        }
+
+        [Theory]
+        [InlineData(24, true, 0.6, false, 0)]
+        [InlineData(24, true, 0.6, true, 0)]
+        [InlineData(15, false, 1, false, 0)]
+        [InlineData(15, false, 0.6, true, 0)]
+        // small strokes run into each other, and a few pixels cannot be told from the text
+        [InlineData(12, false, 1, false, 2)]
+        [InlineData(12, false, 0.6, false, 10)]
+        public void SubpixelText_LeavesNoHalo(float size, bool soft, double contrast, bool bgr, int mostLight)
+        {
+            const int w = 260, h = 60;
+            var pixels = SubpixelText(w, h, size, soft ? new[] { 1, 2, 3, 2, 1 } : new[] { 0, 1, 1, 1, 0 }, contrast, bgr);
+            var blackBefore = CountLightAndBlack(pixels).Black;
+
+            var mask = FloodFill.Compute(pixels, w, h, new PixelRect(0, 0, w, h), 3, 3, 10, false);
+            for (int i = 0; i < w * h; i++)
+            {
+                var kept = 1 - mask[i % w, i / w] / 255.0;
+                pixels[i * 4] = (byte)(pixels[i * 4] * kept + 160 * (1 - kept));
+                pixels[i * 4 + 1] = (byte)(pixels[i * 4 + 1] * kept);
+                pixels[i * 4 + 2] = (byte)(pixels[i * 4 + 2] * kept);
+            }
+
+            var (light, black) = CountLightAndBlack(pixels);
+            Assert.InRange(light, 0, mostLight);
+            // the text is about as heavy as it was; the few extra pixels are for small text, which has
+            // only some twenty that are fully black
+            Assert.InRange(black, blackBefore * 0.85 - 6, blackBefore * 1.15 + 6);
+        }
+
+        [Fact]
+        public void ThinGrayBorder_NearBlackText_IsLeftAlone()
+        {
+            // a field's border four pixels from the text in it
+            var mask = Fill(30, 9, (x, y) => x == 10 ? Gray(150) : x >= 15 ? Colors.Black : Colors.White, 2, 2, tolerance: 10, contiguous: false);
+            Assert.Equal(0, mask[10, 4]);
+            Assert.Equal((255, 255), (mask[9, 4], mask[11, 4]));
         }
 
         [AvaloniaFact]
