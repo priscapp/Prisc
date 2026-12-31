@@ -599,6 +599,24 @@ namespace Prisc.Drawing.Tests
         }
 
         [AvaloniaFact]
+        public void PropertyBar_StillEditsTheEffect_AfterAGarbageCollection()
+        {
+            using var s = new Scene();
+            s.AddObscure(20, 20, 40, 40);
+            s.DoubleClick(s.At(30, 30));
+
+            // a binding holds its source weakly
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            s.Canvas.BlurRadius = 15;
+            s.Canvas.ObscureMode = ObscureMode.Blur;
+            var effect = (ObscureEffect)s.Canvas.SelectedEffect;
+            Assert.Equal((15, ObscureMode.Blur), (effect.BlurRadius, effect.Mode));
+        }
+
+        [AvaloniaFact]
         public void PropertyBar_FollowsTheSelection_BetweenEffectsAndTheImage()
         {
             using var s = new Scene(cursor: true);

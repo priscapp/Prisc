@@ -495,6 +495,9 @@ namespace Prisc.Drawing
 
         // SyncObjectState bindings (decision table #11/#12)
         private readonly List<IDisposable> _skillBindings = new List<IDisposable>();
+        // a binding holds its source weakly and nothing else refers to these: without the list one is
+        // collected while in use, and the property bar's edits are lost
+        private readonly List<EffectSettingSource> _effectSettingSources = new List<EffectSettingSource>();
         private readonly HashSet<string> _boundGraphicProps = new HashSet<string>();
         private GraphicBase _boundGraphic;
         private bool _syncingState;
@@ -2013,6 +2016,7 @@ namespace Prisc.Drawing
                 foreach (var binding in _skillBindings)
                     binding.Dispose();
                 _skillBindings.Clear();
+                _effectSettingSources.Clear();
                 DetachBoundGraphic();
 
                 // before the panning early-out below: the canvas rows are shown for a held-key pan
@@ -2094,6 +2098,7 @@ namespace Prisc.Drawing
                     foreach (var setting in selectedEffect.Kind.Settings)
                     {
                         var source = new EffectSettingSource(this, (GraphicImage)selected[0], selectedEffect, setting);
+                        _effectSettingSources.Add(source);
                         _skillBindings.Add(this.Bind(GetSkillProperty(setting.Skill), new Binding(nameof(source.Value)) { Source = source }));
                         skills |= setting.Skill;
                     }
