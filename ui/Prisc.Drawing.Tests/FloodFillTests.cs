@@ -243,6 +243,16 @@ namespace Prisc.Drawing.Tests
         }
 
         [Fact]
+        public void ClearTypeStroke_ThatIsNowhereBlack_LeavesNoFringe()
+        {
+            // as Windows drew a thin stroke of black text on white
+            var row = new[] { Color.FromRgb(255, 255, 199), Color.FromRgb(135, 0, 0), Color.FromRgb(0, 0, 135), Color.FromRgb(199, 255, 255) };
+            var mask = Fill(24, 9, (x, _) => x is >= 10 and < 14 ? row[x - 10] : Colors.White, 2, 2, tolerance: 10, contiguous: false);
+            Assert.Equal((255, 255), (mask[10, 4], mask[13, 4]));
+            Assert.Equal((0, 0), (mask[11, 4], mask[12, 4])); // the stroke itself
+        }
+
+        [Fact]
         public void ThinGrayBorder_NearBlackText_IsLeftAlone()
         {
             // a field's border four pixels from the text in it

@@ -145,7 +145,7 @@ namespace Prisc.Drawing.Effects
                 // have without the tint, but leave the strokes themselves alone
                 var strongest = Math.Max(Math.Abs(t.R), Math.Max(Math.Abs(t.G), Math.Abs(t.B)));
                 var weakest = Math.Min(Math.Abs(t.R), Math.Min(Math.Abs(t.G), Math.Abs(t.B)));
-                if (weakest * 2 < strongest || Dot(p, t) > 0.8 * Dot(t, t))
+                if (weakest < 0.4 * strongest || Dot(p, t) > 0.8 * Dot(t, t))
                     return 0;
                 t = (Math.Sign(t.B) * strongest, Math.Sign(t.G) * strongest, Math.Sign(t.R) * strongest, t.A);
                 return IsSubpixelEdge(x, y, p, t, out least) ? Share(least) : (byte)0;
