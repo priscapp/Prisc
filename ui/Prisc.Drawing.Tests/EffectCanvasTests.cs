@@ -701,6 +701,7 @@ namespace Prisc.Drawing.Tests
             // two white areas, split by a black bar
             using var s = new Scene((x, _) => x is >= 90 and < 110 ? Colors.Black : Colors.White);
             s.Canvas.Tool = ToolType.BucketFill;
+            Assert.Same(CursorResources.BucketFill, s.Canvas.Cursor);
             Assert.Equal(Skill.Color | Skill.Tolerance | Skill.Contiguous, s.Canvas.SubjectSkill);
             Assert.Equal(10, s.Canvas.FillTolerance);
             Assert.True(s.Canvas.FillContiguous);

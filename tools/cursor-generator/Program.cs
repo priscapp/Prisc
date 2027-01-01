@@ -79,6 +79,7 @@ internal class Program
         DrawSizes(sizes, "Pen", DrawBaseCursor, DrawNib);
         DrawSizes(sizes, "StickyNote", DrawBaseCursor, DrawStickyNote);
         DrawSizes(sizes, "Eraser", DrawBaseCursor, DrawEraser);
+        DrawSizes(sizes, "BucketFill", DrawBaseCursor, DrawPaintDrop);
         DrawSizes(sizes, "Rotate", DrawRotate);
         DrawSizes(sizes, "Obscure", DrawBaseCursor, DrawObscure);
         DrawSizes(sizes, "Move", DrawBaseCursor, DrawResizeCursorSmall);
@@ -957,6 +958,36 @@ internal class Program
             g.FillRectangle(Fill, p.X, p.Y, stamp, stamp);
         foreach (var p in black)
             g.FillRectangle(Stroke, p.X, p.Y, stamp, stamp);
+    }
+
+    /// <summary>Drop of paint for the bucket fill tool, the one IconToolBucketFill has beside its
+    /// bucket: a round bottom drawn out to a point at the top. It hangs straight down, small enough
+    /// to tuck in under the arrow where its tail would be. The axis and the bottom sit on the pixel
+    /// grid, so the drop is symmetric at every size; the curves are anti-aliased.</summary>
+    private static void DrawPaintDrop(float scale, int lineWidth, Graphics g)
+    {
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+        float off = (lineWidth % 2) == 0 ? 0 : 0.5f;
+
+        var x = round(10 * scale) + off;
+        var top = round(16 * scale) + off;
+        var bottom = round(27 * scale) + off;
+        var r = round(3.9f * scale);
+        var cy = bottom - r;
+        var rise = cy - top;
+
+        using var drop = new GraphicsPath();
+        drop.AddBezier(mkpt(x, top), mkpt(x + r * 0.2f, top + rise * 0.35f), mkpt(x + r, cy - rise * 0.4f), mkpt(x + r, cy));
+        drop.AddArc(x - r, cy - r, r * 2, r * 2, 0, 180);
+        drop.AddBezier(mkpt(x - r, cy), mkpt(x - r, cy - rise * 0.4f), mkpt(x - r * 0.2f, top + rise * 0.35f), mkpt(x, top));
+        drop.CloseFigure();
+
+        using var outline = new Pen(Stroke, lineWidth);
+        outline.LineJoin = LineJoin.Round;
+
+        g.FillPath(Fill, drop);
+        g.DrawPath(outline, drop);
     }
 
     private static void DrawResizeCursorSmall(float scale, int lineWidth, Graphics g) => DrawResizeCursorSmall(scale, lineWidth, g, 0, true);

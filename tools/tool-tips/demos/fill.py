@@ -6,7 +6,7 @@ from common import *
 
 BTN = (196, 114, 230, 128)                  # the button in the artwork, frame coordinates
 SIDE = (10, 28, 66, 134)                    # the sidebar
-P1 = (202, 124)                             # both clicks land on plain background
+P1 = (202, 117)                             # both clicks land on plain background
 P2 = (54, 116)
 
 _masks = {}
@@ -23,14 +23,6 @@ def _mask(img, pt):
         hit = [ch.point(lambda v, want=want: 255 if v == want else 0) for ch, want in zip((r, g, b), marker)]
         _masks[pt] = ImageChops.multiply(ImageChops.multiply(hit[0], hit[1]), hit[2])
     return _masks[pt]
-
-
-def _crosshair(d, x, y, pressed=False):
-    """The system crosshair the tool uses: a thin black cross with a white edge."""
-    r = 7.5 if pressed else 8.5
-    for w, c, e in ((2.6, WHITE, 0.8), (1.0, BLACK, 0)):
-        line(d, (x - r - e, y), (x + r + e, y), c, w)
-        line(d, (x, y - r - e), (x, y + r + e), c, w)
 
 
 def _outline(d, box, radius):
@@ -84,9 +76,6 @@ def frames():
             if i >= sb.start(beat):
                 press_pulse(d, at[0], at[1], (i - sb.start(beat)) / 4)
 
-        if tool:
-            _crosshair(d, pos[0], pos[1], pressed)
-        else:
-            cursor(img, pos[0], pos[1])
+        cursor(img, pos[0], pos[1], "bucketfill" if tool else "default", pressed=pressed)
         out.append(Frame(img))
     return out

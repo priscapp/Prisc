@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using Avalonia;
-using Avalonia.Input;
 using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 
@@ -15,7 +14,7 @@ namespace Prisc.Drawing.Tools
     /// </summary>
     internal sealed class ToolBucketFill : ToolBase
     {
-        public ToolBucketFill() : base(() => new Cursor(StandardCursorType.Cross))
+        public ToolBucketFill() : base(() => CursorResources.BucketFill)
         { }
 
         public override void OnMouseUp(DrawingCanvas canvas, PointerState s)
