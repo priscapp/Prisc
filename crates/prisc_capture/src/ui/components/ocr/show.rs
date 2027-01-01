@@ -23,9 +23,11 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Color32, Context, FontFamily, FontId, Mesh, Painter, Shape};
+use egui::epaint::TextShape;
+use egui::{vec2, Color32, Context, FontFamily, FontId, Galley, Mesh, Painter, Pos2, Rect, Shadow, Shape, Stroke, StrokeKind, Vec2};
 
 use crate::interaction::OcrState;
+use crate::ocr::bubbles::{outlines, Bubbles, FontFit};
 use crate::ocr::{anim, OcrLine, OcrOutcome};
 use crate::ui::components::pill;
 use crate::ui::components::{InputCtx, Local};
@@ -43,24 +45,50 @@ const ROWS: usize = 32;
 /// straight edge between two far-apart rows would cut the curve.
 const CORNER_ROW_PX: f32 = 2.0;
 
-/// Fraction of the recognised line's rect height used as the bubble font
-/// size. The OCR word rects hug the glyph ink (ascender to descender for a
-/// typical mixed-case line), which for most faces spans a bit under one em
-/// — so a font a bit under the rect height renders text of visually similar
-/// size to the source. REASONED, not observed: this is the first knob to
-/// turn if bubbles read as too large or too small against their lines.
-const FONT_FRACTION: f32 = 0.82;
+/// Size a line is laid out at to learn its ink's proportions. One size for
+/// every line, so measuring a page puts one set of glyphs in the atlas.
+const MEASURE_PX: f32 = 32.0;
 
-/// Fonts below this are unreadable dots; a source line that small produces
-/// a small-but-legible bubble instead of a faithful-but-useless one.
-const MIN_FONT_PX: f32 = 6.0;
+/// Largest size glyphs are rasterised at. A bigger line scales these up, which
+/// is soft but cannot fill the atlas.
+const MAX_RASTER_PX: f32 = 200.0;
 
-/// Fit policy for long lines: shrink the font until the bubble fits the
-/// selection width, but never below this fraction of its natural size —
-/// past that, faithfulness to the source line's scale matters more than
-/// containment, so the bubble keeps the floor font and is allowed a modest
-/// overhang past the selection's right edge instead.
-const MIN_FIT_SHRINK: f32 = 0.6;
+/// How far the glyphs may be squeezed or stretched along one axis to fill the
+/// source line's rect. Another font's text rarely needs more than a third;
+/// past this the rect is not this text's shape (a dash, a vertical line), and
+/// legible letters matter more than filling it.
+const MAX_STRETCH: f32 = 2.0;
+
+/// Corner radius of a bubble, as a fraction of its height.
+const RADIUS: f32 = 0.25;
+
+/// Bubble body, far more opaque than the other chips': the original text lies
+/// right behind this one's, and showing through it makes both hard to read.
+const FILL: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 245);
+
+/// Shadow under a resting bubble, under the one the pointer is on, and under
+/// one being carried.
+const SHADOW_REST: Shadow = shadow(1, 3, 70);
+const SHADOW_HOVER: Shadow = shadow(4, 12, 170);
+const SHADOW_DRAG: Shadow = shadow(7, 18, 190);
+/// Width of the accent border of a hovered bubble, in points. Drawn outside
+/// the outline, so it takes no room from the text.
+const HOVER_BORDER_W: f32 = 3.0;
+/// How far the soft halo in the border's colour reaches past it, in points, and
+/// how strong it is. It keeps the border clear where the page is a like colour.
+const HALO_W: u8 = 6;
+const HALO_ALPHA: f32 = 0.55;
+/// The furthest any of the above reaches past a bubble, in points.
+const DECORATION_REACH: f32 = 24.0;
+
+const fn shadow(drop: i8, blur: u8, alpha: u8) -> Shadow {
+    Shadow {
+        offset: [0, drop],
+        blur,
+        spread: 0,
+        color: Color32::from_black_alpha(alpha),
+    }
+}
 
 /// What this host draws of the OCR overlay. The region and the radius are
 /// virtual-desktop physical pixels, as every straddling overlay's are.
@@ -71,6 +99,8 @@ pub struct OcrInputs {
     /// region IS the frozen selection, so the band stops at the same curve
     /// the desktop pass draws the border around.
     pub radius: f32,
+    /// The border colour of the bubble under the pointer.
+    pub accent: Color32,
     pub phase: Phase,
 }
 
@@ -90,6 +120,7 @@ pub enum Phase {
         /// the same physical amount on both halves.
         dpi: f32,
         outcome: Arc<OcrOutcome>,
+        bubbles: Arc<Bubbles>,
     },
 }
 
@@ -100,6 +131,7 @@ impl PartialEq for OcrInputs {
     fn eq(&self, o: &Self) -> bool {
         self.region == o.region
             && self.radius == o.radius
+            && self.accent == o.accent
             && match (&self.phase, &o.phase) {
                 (
                     Phase::Scanning {
@@ -114,15 +146,17 @@ impl PartialEq for OcrInputs {
                         anchor: a,
                         req: ra,
                         dpi: da,
+                        bubbles: ba,
                         ..
                     },
                     Phase::Lifted {
                         anchor: b,
                         req: rb,
                         dpi: db,
+                        bubbles: bb,
                         ..
                     },
-                ) => a == b && ra == rb && da == db,
+                ) => a == b && ra == rb && da == db && ba == bb,
                 _ => false,
             }
     }
@@ -131,9 +165,8 @@ impl PartialEq for OcrInputs {
 /// Whether this monitor draws the OCR overlay.
 ///
 /// While scanning, every host whose bounds strictly intersect the region
-/// does. Once lifted, that OR the shaping-free bound of every bubble: a
-/// floor-font overhang, a bubble's vertical padding or the four-pixel lift
-/// can all reach a monitor the region itself does not touch.
+/// does. Once lifted, so does every host a bubble reaches: the user can drag
+/// one onto a monitor the region itself does not touch.
 ///
 /// The host's index is unused — both tests are geometric — but the
 /// signature matches every other overlay's builder.
@@ -148,6 +181,7 @@ pub fn inputs(_index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<Oc
         } => aabb_intersects(region.to_f32(), mon).then_some(OcrInputs {
             region: *region,
             radius,
+            accent: c.accent,
             phase: Phase::Scanning {
                 anchor: *anchor,
             },
@@ -158,17 +192,22 @@ pub fn inputs(_index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<Oc
             region,
             dpi_scale,
             outcome,
+            bubbles,
         } => {
             let rf = region.to_f32();
-            let reach = aabb_intersects(rf, mon) || aabb_intersects(estimated_bubble_bounds(&outcome.lines, rf, *dpi_scale), mon);
+            let reach = aabb_intersects(rf, mon)
+                || visible_lines(outcome, bubbles)
+                    .any(|(i, _)| aabb_intersects(painted_bounds(bubbles.outline(i), *dpi_scale, monitor.dpi_scale), mon));
             reach.then(|| OcrInputs {
                 region: *region,
                 radius,
+                accent: c.accent,
                 phase: Phase::Lifted {
                     anchor: *anchor,
                     req: *req,
                     dpi: *dpi_scale,
                     outcome: outcome.clone(),
+                    bubbles: bubbles.clone(),
                 },
             })
         }
@@ -185,7 +224,9 @@ pub fn at_rest(t: f32) -> bool {
     t >= anim::reveal_start_secs(1.0) + anim::LIFT_DURATION_SECS
 }
 
-pub fn show(ctx: &Context, p: &Painter, o: &OcrInputs, monitor: &UiMonitor) {
+/// `over_tray` is whether the pointer is on the button tray, which covers the
+/// bubbles: one underneath it is not what a press would pick up.
+pub fn show(ctx: &Context, p: &Painter, o: &OcrInputs, monitor: &UiMonitor, over_tray: bool) {
     let local = Local::of(monitor);
     let region = o.region.to_f32();
     let clip = monitor.bounds.to_f32();
@@ -213,10 +254,36 @@ pub fn show(ctx: &Context, p: &Painter, o: &OcrInputs, monitor: &UiMonitor) {
     if let Phase::Lifted {
         dpi,
         outcome,
+        bubbles,
         ..
     } = &o.phase
     {
-        bubbles(p, &local, clip, region, *dpi, outcome, t);
+        let highlight = bubbles
+            .hovered()
+            .filter(|_| bubbles.dragging() || !over_tray);
+        for (i, line) in visible_lines(outcome, bubbles) {
+            // Laid out even when it is not painted: the first Lifted pass, with
+            // nothing revealed yet, is where the page's glyphs enter the atlas.
+            let text = fit_text(p, &line.text, line.rect, local.ppp);
+            let e = anim::reveal_progress(t, anim::line_rel_top(line.rect.top(), region.top(), region.height()));
+            let outline = bubbles.outline(i);
+            if e <= 0.001 || !aabb_intersects(painted_bounds(outline, *dpi, local.ppp), clip) {
+                continue;
+            }
+            let rise = (1.0 - e) * anim::LIFT_PX * *dpi;
+            let moved = |r: ScreenRectF, (dx, dy): (f32, f32)| {
+                local.rect(ScreenRectF::from_xy_size(r.left() + dx, r.top() + dy + rise, r.width(), r.height()))
+            };
+            let look = match (highlight == Some(i), bubbles.dragging()) {
+                (false, _) => Look::Rest,
+                (true, false) => Look::Hover(o.accent),
+                (true, true) => Look::Drag(o.accent),
+            };
+            paint_pill(p, moved(outline, (0.0, 0.0)), outline.height() * RADIUS / local.ppp, e, look);
+            if let Some(text) = text {
+                p.add(text.at(moved(line.rect, bubbles.offset(i)), pill::TEXT.gamma_multiply(e)));
+            }
+        }
     }
     if animating {
         ctx.request_repaint_after(REPAINT_FLOOR);
@@ -311,138 +378,175 @@ pub fn sweep_mesh(rows: &[(f32, f32, f32, f32)], local: &Local) -> Option<Mesh> 
     (!m.indices.is_empty()).then_some(m)
 }
 
-/// Every bubble this host can see, laid out and painted.
-///
-/// Every line is laid out on every pass: egui's galley cache is the cache,
-/// and the first Lifted pass — the one with the band still off the top edge
-/// and nothing yet revealed — is where the whole page's glyphs enter the
-/// atlas, which is why a line below its reveal time is measured before it is
-/// skipped.
-fn bubbles(p: &Painter, local: &Local, clip: ScreenRectF, region: ScreenRectF, dpi: f32, outcome: &OcrOutcome, t: f32) {
-    for line in outcome
-        .lines
+/// The lines that have a bubble, with their indices, bottom to top.
+fn visible_lines<'a>(outcome: &'a OcrOutcome, bubbles: &'a Bubbles) -> impl Iterator<Item = (usize, &'a OcrLine)> {
+    bubbles
+        .order()
         .iter()
-        .filter(|l| !l.text.trim().is_empty())
-    {
-        let mut font_px = bubble_font_px(line.rect.height());
-        let lay = |px: f32| {
-            p.layout_no_wrap(
-                line.text.clone(),
-                FontId::new(px / local.ppp, FontFamily::Proportional),
-                Color32::PLACEHOLDER,
-            )
+        .filter_map(|&i| Some((i, outcome.lines.get(i)?)))
+        .filter(|(_, l)| !l.text.trim().is_empty())
+}
+
+/// Everything a bubble can paint on, in virtual-desktop px: its outline, the
+/// shadow and border around it, and the distance it rises through.
+fn painted_bounds(outline: ScreenRectF, dpi: f32, ppp: f32) -> ScreenRectF {
+    let r = outline.inflate(DECORATION_REACH * ppp, DECORATION_REACH * ppp);
+    ScreenRectF::from_exact(r.left(), r.top(), r.right(), r.bottom() + anim::LIFT_PX * dpi)
+}
+
+#[derive(Clone, Copy)]
+enum Look {
+    Rest,
+    /// Under the pointer: the accent border and a deeper shadow say it can be
+    /// picked up.
+    Hover(Color32),
+    /// In hand, and so further off the page again.
+    Drag(Color32),
+}
+
+fn paint_pill(p: &Painter, rect: Rect, radius: f32, alpha: f32, look: Look) {
+    let (shadow, accent) = match look {
+        Look::Rest => (SHADOW_REST, None),
+        Look::Hover(accent) => (SHADOW_HOVER, Some(accent)),
+        Look::Drag(accent) => (SHADOW_DRAG, Some(accent)),
+    };
+    let shadow = Shadow {
+        color: shadow.color.gamma_multiply(alpha),
+        ..shadow
+    };
+    // Pixel rounding off throughout: it would move the outline off the text,
+    // which is not rounded, and make the rise step instead of glide.
+    p.add(
+        shadow
+            .as_shape(rect, radius)
+            .with_round_to_pixels(false),
+    );
+    if let Some(accent) = accent {
+        let halo = Shadow {
+            offset: [0, 0],
+            blur: HALO_W,
+            spread: HOVER_BORDER_W as u8 + HALO_W / 2,
+            color: accent.gamma_multiply(alpha * HALO_ALPHA),
         };
-        let mut galley = lay(font_px);
-        // One shrink-and-relayout pass at most, against the pre-shrink
-        // padding (slightly conservative, and it bounds the work per line).
-        let shrink = fit_shrink(galley.size().x * local.ppp, region.width(), bubble_pad_h(font_px));
-        if shrink < 1.0 {
-            font_px = (font_px * shrink).floor().max(MIN_FONT_PX);
-            galley = lay(font_px);
-        }
-
-        // The pill's metrics scale with the bubble's own font, not with the
-        // monitor's DPI: a headline bubble keeps the chip's proportions
-        // rather than wearing an 11 pt chip's frame.
-        let pad_h = bubble_pad_h(font_px);
-        let pad_v = (pill::PAD_V * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let radius = (pill::RADIUS * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let text = galley.size() * local.ppp;
-        let (w, h) = (2.0 * pad_h + text.x, 2.0 * pad_v + font_px * 1.2);
-        let x = bubble_x(line.rect.left() - pad_h, w, region.left(), region.right());
-        let cy = (line.rect.top() + line.rect.bottom()) / 2.0;
-
-        let e = anim::reveal_progress(t, anim::line_rel_top(line.rect.top(), region.top(), region.height()));
-        if e <= 0.001 {
-            continue;
-        }
-        let dy = -e * anim::LIFT_PX * dpi;
-        let rect = ScreenRectF::from_xy_size(x, cy - h / 2.0 + dy, w, h);
-        if !aabb_intersects(rect, clip) {
-            continue;
-        }
-        // Pixel rounding off, so the rise is sub-pixel smooth rather than
-        // stepping four times over its 0.28 s.
-        p.add(pill::body(local.rect(rect), radius / local.ppp, e, true).with_round_to_pixels(false));
-        p.galley(
-            local.pos(x + pad_h, rect.top() + (h - text.y) / 2.0),
-            galley,
-            pill::TEXT.gamma_multiply(e),
+        p.add(
+            halo.as_shape(rect, radius)
+                .with_round_to_pixels(false),
         );
     }
+    let mut body = pill::body(rect, radius, alpha, accent.is_none());
+    body.fill = FILL.gamma_multiply(alpha);
+    p.add(body.with_round_to_pixels(false));
+    if let Some(accent) = accent {
+        let stroke = Stroke::new(HOVER_BORDER_W, accent.gamma_multiply(alpha));
+        p.add(egui::epaint::RectShape::stroke(rect, radius, stroke, StrokeKind::Outside).with_round_to_pixels(false));
+    }
 }
 
-/// Conservative bounding rect (virtual-desktop px) that every bubble of this
-/// outcome is guaranteed to stay inside, computed WITHOUT laying anything
-/// out — the whole point is to let a host decide it draws nothing before it
-/// measures a page. Overestimates on purpose:
+/// Each line's bubble, from the size and baseline its text will be drawn at.
+pub fn bubble_outlines(ctx: &Context, lines: &[OcrLine], dpi: f32) -> Vec<ScreenRectF> {
+    let ppp = ctx.pixels_per_point();
+    let fits: Vec<(ScreenRectF, FontFit)> = lines
+        .iter()
+        .map(|line| (line.rect, font_fit(ctx, &line.text, line.rect, ppp)))
+        .collect();
+    outlines(&fits, dpi)
+}
+
+/// Where [`fit_text`] and [`FittedText::at`] put `text` in `line`.
+fn font_fit(ctx: &Context, text: &str, line: ScreenRectF, ppp: f32) -> FontFit {
+    let font = FontId::new(MEASURE_PX / ppp, FontFamily::Proportional);
+    let galley = ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER));
+    let ink = galley.mesh_bounds;
+    let baseline = galley
+        .rows
+        .first()
+        .and_then(|r| Some(r.pos.y + r.glyphs.first()?.pos.y));
+    let (true, Some(baseline)) = (ink.is_positive(), baseline) else {
+        return FontFit {
+            size: line.height(),
+            baseline: line.bottom(),
+        };
+    };
+    let scale = fit_scale(ink.size() * ppp, vec2(line.width(), line.height())).y;
+    let middle = (line.top() + line.bottom()) / 2.0;
+    FontFit {
+        size: MEASURE_PX * scale,
+        baseline: middle + (baseline - ink.center().y) * ppp * scale,
+    }
+}
+
+/// A line's text laid out, and the size its ink is to be drawn at.
+struct FittedText {
+    galley: Arc<Galley>,
+    /// In points.
+    size: Vec2,
+}
+
+/// Lay `text` out so that its INK, not its line box, can fill `line` edge to
+/// edge: the bubble's first and last letters, ascenders and descenders land on
+/// the original's. `None` for text with no ink at all.
 ///
-/// * Left edge: [`bubble_x`] clamps every pill to at least the region's left
-///   edge, so the region's own left is exact.
-/// * Width: bounded by characters × 1.5 em — the widest real advances are
-///   about 1 em (full-width CJK; Latin is nearer 0.6) and the extra half em
-///   absorbs any exotic fallback face. Fit-shrink only ever narrows.
-/// * Vertically: a pill is centred on its line and its height is padding
-///   plus one line box, so a full bubble height either side of the line's
-///   centre covers both directions; the rise only ever moves bubbles up.
-fn estimated_bubble_bounds(lines: &[OcrLine], region: ScreenRectF, dpi: f32) -> ScreenRectF {
-    let mut right = region.right();
-    let mut top = region.top();
-    let mut bottom = region.bottom();
-    for line in lines {
-        let font_px = bubble_font_px(line.rect.height());
-        let pad_h = bubble_pad_h(font_px);
-        let pad_v = (pill::PAD_V * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let bubble_h = pad_v * 2.0 + font_px * 1.2;
-        let est_w = pad_h * 2.0 + line.text.chars().count() as f32 * font_px * 1.5;
-        let left = bubble_x(line.rect.left() - pad_h, est_w, region.left(), region.right());
-        right = right.max(left + est_w);
-        let cy = (line.rect.top() + line.rect.bottom()) * 0.5;
-        top = top.min(cy - bubble_h);
-        bottom = bottom.max(cy + bubble_h);
+/// The recogniser does not report the font, so this one's width and height
+/// never agree with the source's together. The glyphs are rasterised at the
+/// larger of the two sizes the axes ask for and only ever scaled down from
+/// there, which stays sharp.
+fn fit_text(p: &Painter, text: &str, line: ScreenRectF, ppp: f32) -> Option<FittedText> {
+    let lay = |px: f32| {
+        p.layout_no_wrap(
+            text.to_owned(),
+            FontId::new(px / ppp, FontFamily::Proportional),
+            Color32::PLACEHOLDER,
+        )
+    };
+    let reference = lay(MEASURE_PX).mesh_bounds;
+    if !reference.is_positive() {
+        return None;
     }
-    ScreenRectF::from_exact(region.left(), top - anim::LIFT_PX * dpi, right, bottom)
+    let scale = fit_scale(reference.size() * ppp, vec2(line.width(), line.height()));
+    Some(FittedText {
+        galley: lay(raster_px(MEASURE_PX * scale.max_elem())),
+        size: reference.size() * scale,
+    })
 }
 
-/// Horizontal padding for a bubble of the given font — the chip's padding
-/// scaled to the bubble's own type size.
-fn bubble_pad_h(font_px: f32) -> f32 {
-    (pill::PAD_H * font_px / pill::FONT_PT)
-        .floor()
-        .max(2.0)
+/// Per-axis scale that takes `ink` to `target`, both in px, with the two axes
+/// kept within [`MAX_STRETCH`] of each other. Never larger than `target`.
+fn fit_scale(ink: Vec2, target: Vec2) -> Vec2 {
+    let s = target / ink;
+    vec2(s.x.min(s.y * MAX_STRETCH), s.y.min(s.x * MAX_STRETCH))
 }
 
-/// Font size that renders text at visually the same height as the recognised
-/// line — see [`FONT_FRACTION`]. Floored to a whole pixel: sub-pixel sizes
-/// are indistinguishable at these magnitudes, and whole ones let two lines
-/// of the same height share one set of rasterised glyphs.
-fn bubble_font_px(line_h: f32) -> f32 {
-    (line_h * FONT_FRACTION)
-        .floor()
-        .max(MIN_FONT_PX)
+/// Round a font size up to one worth rasterising: lines of nearly the same
+/// size share glyphs, and the mesh is scaled to the exact size anyway.
+fn raster_px(px: f32) -> f32 {
+    let step = if px <= 32.0 { 1.0 } else { 4.0 };
+    ((px / step).ceil() * step).clamp(1.0, MAX_RASTER_PX)
 }
 
-/// How much the font must shrink for the bubble to fit the region's width:
-/// 1.0 when it already fits, down to [`MIN_FIT_SHRINK`] otherwise.
-fn fit_shrink(text_w: f32, region_w: f32, pad_h: f32) -> f32 {
-    let avail = region_w - 2.0 * pad_h;
-    if text_w <= avail || text_w <= 0.0 || avail <= 0.0 {
-        return 1.0;
+impl FittedText {
+    /// The text with its ink on `target`. Where the stretch limit kept it
+    /// smaller, it starts at the left edge, halfway down.
+    fn at(&self, target: Rect, color: Color32) -> TextShape {
+        let ink = self.galley.mesh_bounds;
+        let to = Rect::from_min_size(Pos2::new(target.left(), target.center().y - self.size.y / 2.0), self.size);
+        let scale = to.size() / ink.size();
+        // The vertices carry the final position and the shape sits at the
+        // origin, because the tessellator rounds a text shape's position to
+        // whole pixels but leaves its vertices alone.
+        let mut galley = Galley::clone(&self.galley);
+        for placed in &mut galley.rows {
+            let origin = placed.pos.to_vec2();
+            let visuals = &mut Arc::make_mut(&mut placed.row).visuals;
+            for v in &mut visuals.mesh.vertices {
+                v.pos = to.min + (v.pos + origin - ink.min) * scale;
+            }
+            visuals.mesh_bounds = visuals.mesh.calc_bounds();
+            placed.pos = Pos2::ZERO;
+        }
+        galley.mesh_bounds = to;
+        galley.rect = to;
+        TextShape::new(Pos2::ZERO, Arc::new(galley), color)
     }
-    (avail / text_w).clamp(MIN_FIT_SHRINK, 1.0)
-}
-
-/// Clamp the bubble's left edge into the region. When the bubble is wider
-/// than the region (the floor-font overhang case) it left-aligns, keeping
-/// the START of the text — the reading anchor — inside the selection.
-fn bubble_x(desired_left: f32, bubble_w: f32, region_left: f32, region_right: f32) -> f32 {
-    desired_left.clamp(region_left, (region_right - bubble_w).max(region_left))
 }
 
 #[cfg(test)]
@@ -571,10 +675,10 @@ mod tests {
         assert!(sweep_strips(r, 0.0, 0.5, elsewhere).is_empty());
     }
 
-    /// The reach rule: a host draws the overlay when it meets the region or
-    /// the bubbles' conservative bound, and nothing when it meets neither.
+    /// The reach rule: a host draws the overlay when it meets the region or a
+    /// bubble, wherever that was dragged, and nothing when it meets neither.
     #[test]
-    fn a_host_whose_monitor_misses_region_and_bubble_bounds_gets_no_inputs() {
+    fn a_host_gets_inputs_only_where_the_region_or_a_bubble_reaches() {
         let m = monitors();
         let mut input = InteractionState::new();
         input.captured = true;
@@ -589,25 +693,34 @@ mod tests {
         assert!(inputs(0, &m[0], &ctx(&input, &m)).is_some(), "the region's own host");
         assert!(inputs(1, &m[1], &ctx(&input, &m)).is_none(), "a monitor the region misses");
 
-        // A line hugging the region's right edge whose bubble is far wider
-        // than the region: the overhang reaches over the seam even though
-        // the region does not.
-        let line = OcrLine {
-            text: "a".repeat(200),
-            rect: ScreenRectF::from_xy_size(1800.0, 250.0, 100.0, 20.0),
-        };
-        input.ocr = OcrState::Lifted {
-            anchor: Instant::now(),
-            req: 1,
-            region: ScreenRect::from_xy_size(1000, 200, 900, 300),
-            dpi_scale: 1.0,
-            outcome: outcome(vec![line]),
-        };
-        assert!(inputs(0, &m[0], &ctx(&input, &m)).is_some());
-        assert!(
-            inputs(1, &m[1], &ctx(&input, &m)).is_some(),
-            "the overhanging bubble reaches the neighbour"
-        );
+        // The second monitor comes in once a bubble is dragged onto it.
+        let lines = vec![OcrLine {
+            text: "serial 0O1l".into(),
+            rect: ScreenRectF::from_xy_size(200.0, 250.0, 100.0, 20.0),
+        }];
+        let mut bubbles = Arc::new(Bubbles::new(vec![lines[0].rect.inflate(5.0, 3.0)]));
+        let settled = 10.0;
+        for (to, reaches) in [(300.0, false), (2000.0, true)] {
+            assert!(Bubbles::press(
+                &mut bubbles,
+                &lines,
+                region.to_f32(),
+                settled,
+                ScreenPointF::new(210.0, 260.0)
+            ));
+            Bubbles::track(&mut bubbles, &lines, region.to_f32(), settled, ScreenPointF::new(to, 260.0));
+            input.ocr = OcrState::Lifted {
+                anchor: Instant::now(),
+                req: 1,
+                region,
+                dpi_scale: 1.0,
+                outcome: outcome(lines.clone()),
+                bubbles: bubbles.clone(),
+            };
+            assert!(inputs(0, &m[0], &ctx(&input, &m)).is_some());
+            assert_eq!(inputs(1, &m[1], &ctx(&input, &m)).is_some(), reaches, "dragged to x = {to}");
+            bubbles = Arc::new(Bubbles::new(vec![lines[0].rect.inflate(5.0, 3.0)]));
+        }
 
         // Nothing at all outside the two drawing phases.
         input.ocr = OcrState::Retracting {
@@ -618,48 +731,67 @@ mod tests {
         assert!(inputs(0, &m[0], &ctx(&input, &m)).is_none());
     }
 
-    /// The size mapping is what makes a bubble read as "this line, lifted":
-    /// proportional to the source, whole-pixel, floored at legibility.
+    /// The point of the whole fit: whatever the text and the monitor scale,
+    /// the drawn ink has the source line's four corners.
     #[test]
-    fn font_tracks_line_height_with_a_floor() {
-        assert_eq!(bubble_font_px(100.0), 82.0);
-        // 20 * 0.82 = 16.4 -> floored to a whole pixel.
-        assert_eq!(bubble_font_px(20.0), 16.0);
-        // Tiny source lines hit the legibility floor instead of vanishing.
-        assert_eq!(bubble_font_px(4.0), MIN_FONT_PX);
-        assert_eq!(bubble_font_px(0.0), MIN_FONT_PX);
+    fn ink_lands_on_the_source_lines_corners() {
+        for ppp in [1.0, 1.25, 2.0] {
+            let egui = Context::default();
+            egui.set_fonts(crate::ui::fonts::font_definitions(&[]));
+            let input = egui::RawInput {
+                viewports: std::iter::once((
+                    egui::ViewportId::ROOT,
+                    egui::ViewportInfo {
+                        native_pixels_per_point: Some(ppp),
+                        ..Default::default()
+                    },
+                ))
+                .collect(),
+                ..Default::default()
+            };
+            let mut output = egui.run_ui(input, |ui| {
+                let p = ui.painter();
+                for (text, w, h) in [
+                    ("SN: 8B0-O1lI-55", 171.0, 14.0),
+                    ("gypsum", 60.5, 13.25),
+                    ("ace", 22.0, 7.0),
+                    ("Headline", 900.0, 260.0),
+                ] {
+                    let line = ScreenRectF::from_xy_size(100.3, 50.7, w, h);
+                    let local = Local {
+                        left: 0.0,
+                        top: 0.0,
+                        ppp,
+                    };
+                    let want = local.rect(line);
+                    let shape = fit_text(p, text, line, ppp)
+                        .expect("ink")
+                        .at(want, Color32::BLACK);
+                    let mut got = Rect::NOTHING;
+                    for v in shape
+                        .galley
+                        .rows
+                        .iter()
+                        .flat_map(|r| &r.visuals.mesh.vertices)
+                    {
+                        got.extend_with(v.pos);
+                    }
+                    let off = (got.min - want.min)
+                        .abs()
+                        .max((got.max - want.max).abs());
+                    assert!(off.max_elem() < 0.01, "{text} at {ppp}: {got:?} is not {want:?}");
+                }
+            });
+            output.textures_delta.clear();
+        }
     }
 
-    /// Fit policy: no shrink when it fits, proportional shrink when it does
-    /// not, hard floor after which overhang is accepted.
+    /// A rect that is not the text's shape gets letters that still read,
+    /// inside it, rather than a smear across it.
     #[test]
-    fn fit_shrink_clamps_between_floor_and_one() {
-        // Fits: untouched.
-        assert_eq!(fit_shrink(100.0, 200.0, 6.0), 1.0);
-        // Slightly over: shrinks by exactly the overflow ratio.
-        let s = fit_shrink(200.0, 166.0, 8.0); // avail = 150
-        assert!((s - 0.75).abs() < 1e-3);
-        // Wildly over: floored, never microscopic.
-        assert_eq!(fit_shrink(10_000.0, 200.0, 6.0), MIN_FIT_SHRINK);
-        // Degenerate inputs must not divide by zero or go negative.
-        assert_eq!(fit_shrink(0.0, 200.0, 6.0), 1.0);
-        assert_eq!(fit_shrink(100.0, 4.0, 6.0), 1.0);
-    }
-
-    /// Placement policy: pinned to the line's left edge, clamped inside the
-    /// region, and left-aligned (text start visible) when wider than it.
-    #[test]
-    fn bubble_x_clamps_and_left_aligns_overhang() {
-        // Room on both sides: exactly where the line asked.
-        assert_eq!(bubble_x(50.0, 100.0, 0.0, 400.0), 50.0);
-        // Would poke out left: clamped to the region's left edge.
-        assert_eq!(bubble_x(-10.0, 100.0, 0.0, 400.0), 0.0);
-        // Would poke out right: pulled back inside.
-        assert_eq!(bubble_x(350.0, 100.0, 0.0, 400.0), 300.0);
-        // Wider than the region: left-aligned overhang.
-        assert_eq!(bubble_x(20.0, 500.0, 0.0, 400.0), 0.0);
-        // Negative-origin regions (a monitor left of the primary).
-        assert_eq!(bubble_x(-1900.0, 100.0, -1920.0, -1520.0), -1900.0);
-        assert_eq!(bubble_x(-1500.0, 100.0, -1920.0, -1520.0), -1620.0);
+    fn fit_scale_fills_the_target_up_to_the_stretch_limit() {
+        assert_eq!(fit_scale(vec2(100.0, 20.0), vec2(150.0, 20.0)), vec2(1.5, 1.0));
+        assert_eq!(fit_scale(vec2(100.0, 20.0), vec2(1000.0, 20.0)), vec2(2.0, 1.0));
+        assert_eq!(fit_scale(vec2(100.0, 20.0), vec2(10.0, 200.0)), vec2(0.1, 0.2));
     }
 }

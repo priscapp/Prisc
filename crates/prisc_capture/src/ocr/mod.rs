@@ -18,6 +18,7 @@
 mod client;
 
 pub mod anim;
+pub mod bubbles;
 pub mod search;
 
 // The result types are the process boundary's contract, so they live in the

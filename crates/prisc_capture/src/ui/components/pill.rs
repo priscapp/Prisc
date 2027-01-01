@@ -1,7 +1,8 @@
 //! The chip style the three pill overlays share.
 //!
 //! Hint chips, the OCR notice and the OCR text bubbles all read as one
-//! family — same fill, border, radius, paddings and text colour — so the
+//! family — same border and text colour, and but for the bubbles, which are
+//! shaped by the text they cover, same fill, radius and paddings — so the
 //! values and the painters live here rather than in whichever overlay
 //! happened to define them first. That is what keeps them from drifting
 //! apart: nothing pulls a colour out of another overlay's module.
