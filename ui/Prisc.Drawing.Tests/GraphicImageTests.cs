@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Headless.XUnit;
@@ -9,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Xunit;
 
@@ -29,12 +29,6 @@ namespace Prisc.Drawing.Tests
             // defaults instance so they do not depend on another class having run first.
             Prisc.Config.SettingsRoot.Current ??= new Prisc.Config.SettingsRoot();
         }
-
-        private static readonly MethodInfo ImgUpdateObscure =
-            typeof(GraphicImage).GetMethod("UpdateObscureCache", BindingFlags.Instance | BindingFlags.NonPublic);
-
-        private static readonly FieldInfo ImgObscured =
-            typeof(GraphicImage).GetField("_imageObscured", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private static void WritePng(string path, int width, int height)
         {
@@ -67,47 +61,33 @@ namespace Prisc.Drawing.Tests
             wb.Save(path, PngBitmapEncoderOptions.Default);
         }
 
-        // color channel + alpha of one overlay pixel. Only the first color byte is read, so this
-        // does not care whether the backend hands back BGRA or RGBA (the fixture is grayscale).
-        private static (byte Value, byte Alpha) ObscuredPixel(GraphicImage img, int x, int y)
-        {
-            var overlay = (Bitmap)ImgObscured.GetValue(img);
-            var buffer = new byte[4];
-            var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-            try
-            {
-                overlay.CopyPixels(new PixelRect(x, y, 1, 1), handle.AddrOfPinnedObject(), buffer.Length, 4);
-            }
-            finally
-            {
-                handle.Free();
-            }
-
-            return (buffer[0], buffer[3]);
-        }
+        // one color channel of a composed pixel (the fixture is grayscale)
+        private static byte ComposedPixel(GraphicImage img, int x, int y) =>
+            EffectCompositor.ReadPixels(img.GetComposite(), new PixelRect(x, y, 1, 1))[0];
 
         [AvaloniaFact]
-        public void CompositedImage_SupportsCreateScaledBitmap()
+        public void Cursor_IsAnEffect_AndNotPartOfTheDecodedSource()
         {
-            // the pixelate obscure cache calls CreateScaledBitmap on the decoded source; Skia only
-            // accepts immutable bitmaps there ("Invalid source bitmap type."), so the composited /
-            // pixel-copied source must be immutable.
             var dir = Directory.CreateTempSubdirectory();
             try
             {
                 var imgPath = Path.Combine(dir.FullName, "img.png");
                 var cursorPath = Path.Combine(dir.FullName, "cursor.png");
-                WritePng(imgPath, 10, 8);
-                WritePng(cursorPath, 4, 4);
+                WriteSeamPng(imgPath, 10, 8, 10);
+                WriteSeamPng(cursorPath, 4, 4, 0);
 
                 var graphic = new GraphicImage(imgPath, new Rect(0, 0, 10, 8), default,
                                                cursorFilePath: cursorPath,
-                                               cursorPosition: new PixelRect(0, 0, 4, 4),
+                                               cursorPosition: new PixelRect(2, 2, 4, 4),
                                                cursorVisible: true);
 
-                using var scaled = graphic.ImageSource.CreateScaledBitmap(new PixelSize(5, 4));
-                Assert.Equal(5, scaled.PixelSize.Width);
-                Assert.Equal(4, scaled.PixelSize.Height);
+                Assert.Equal(0, ComposedPixel(graphic, 3, 3));
+                Assert.Equal(255, ComposedPixel(graphic, 7, 3));
+                Assert.Same(graphic.ImageSource, new GraphicImage(imgPath, new Size(10, 8)).ImageSource);
+
+                graphic.CursorVisible = false;
+                Assert.Equal(255, ComposedPixel(graphic, 3, 3));
+                Assert.Same(graphic.ImageSource, graphic.GetComposite()); // nothing to apply, nothing copied
             }
             finally
             {
@@ -223,7 +203,7 @@ namespace Prisc.Drawing.Tests
         }
 
         // ====================================================================
-        // Obscure modes: each mode bakes a different overlay, and none of them paints outside the
+        // Obscure modes: each mode renders differently, and none of them paints outside the
         // shape (the composite is what export ships, so an unobscured leak here is a privacy bug)
         // ====================================================================
 
@@ -235,12 +215,11 @@ namespace Prisc.Drawing.Tests
                 new GraphicImage.ObscuredShape(new Point(20, 10), new Point(60, 10), new Point(60, 50), new Point(20, 50), 3,
                                                mode),
             };
-            Assert.True((bool)ImgUpdateObscure.Invoke(img, null));
             return img;
         }
 
         [AvaloniaFact]
-        public void ObscureModes_BakeDistinctOverlays_ConfinedToTheShape()
+        public void ObscureModes_RenderDifferently_ConfinedToTheShape()
         {
             var dir = Directory.CreateTempSubdirectory();
             try
@@ -253,23 +232,21 @@ namespace Prisc.Drawing.Tests
                 var solid = ObscuredFixture(path, ObscureMode.Solid);
 
                 // nothing is painted outside the shape, whatever the mode
-                Assert.Equal(0, ObscuredPixel(mosaic, 5, 5).Alpha);
-                Assert.Equal(0, ObscuredPixel(blur, 5, 5).Alpha);
-                Assert.Equal(0, ObscuredPixel(solid, 5, 5).Alpha);
+                Assert.Equal(255, ComposedPixel(mosaic, 5, 5));
+                Assert.Equal(255, ComposedPixel(blur, 5, 5));
+                Assert.Equal(255, ComposedPixel(solid, 5, 5));
 
-                // solid redacts to opaque black
-                Assert.Equal((byte)0, ObscuredPixel(solid, 40, 30).Value);
-                Assert.Equal((byte)255, ObscuredPixel(solid, 40, 30).Alpha);
+                // solid redacts to black
+                Assert.Equal(0, ComposedPixel(solid, 25, 30));
 
                 // deep inside the white half both samplers still read white; only at the seam do
                 // they diverge — the blur kernel mixes the two halves, the mosaic cell does not
-                Assert.Equal((byte)255, ObscuredPixel(mosaic, 25, 30).Value);
-                Assert.Equal((byte)255, ObscuredPixel(blur, 25, 30).Value);
+                Assert.Equal(255, ComposedPixel(mosaic, 25, 30));
+                Assert.Equal(255, ComposedPixel(blur, 25, 30));
 
-                var blurSeam = ObscuredPixel(blur, 40, 30);
-                Assert.Equal((byte)255, blurSeam.Alpha);
-                Assert.InRange(blurSeam.Value, 60, 195);
-                Assert.False(ObscuredPixel(mosaic, 40, 30).Value == blurSeam.Value);
+                var blurSeam = ComposedPixel(blur, 40, 30);
+                Assert.InRange(blurSeam, 60, 195);
+                Assert.NotEqual(ComposedPixel(mosaic, 40, 30), blurSeam);
             }
             finally
             {

@@ -1,25 +1,44 @@
 using System;
+using System.Threading.Tasks;
 
 namespace Prisc.Drawing.Rendering
 {
-    /// <summary>CPU gaussian approximation for GraphicImage's Blur obscure mode.</summary>
+    /// <summary>CPU gaussian approximation for the obscure effect's Blur mode.</summary>
     internal static class BoxBlur
     {
+        // below this many pixels the threads cost more than they save
+        private const int ParallelPixels = 256 * 1024;
+
+        // bytes of a row blurred together, so that a vertical pass still reads memory row by row
+        private const int ColumnBlock = 256;
+
         /// <summary>
         /// 3 successive box blurs ≈ gaussian (standard boxesForGauss derivation), in place, over
-        /// <paramref name="channels"/> interleaved 8-bit channels (4 for a BGRA region). Channels
-        /// are blurred independently, which is only correct for premultiplied color.
+        /// <paramref name="channels"/> interleaved 8-bit channels. Channels are blurred independently,
+        /// which is only correct for premultiplied color. Samples outside the pixels repeat the
+        /// nearest edge pixel, so an opaque image stays opaque up to its edge.
         /// </summary>
-        internal static void Blur3(byte[] data, int w, int h, double sigma, int channels = 1)
+        internal static void Blur3(byte[] data, int w, int h, double sigma, int channels = 4)
         {
-            var tmp = new byte[data.Length];
+            var stride = w * channels;
+            var tmp = new byte[stride * h];
             foreach (var size in BoxesForGauss(sigma, 3))
             {
                 var r = (size - 1) / 2;
                 if (r <= 0) continue;
-                BoxBlurH(data, tmp, w, h, r, channels);
-                BoxBlurV(tmp, data, w, h, r, channels);
+                For(h, w * h, y => BlurRow(data, tmp, y * stride, w, r, channels));
+                For((stride + ColumnBlock - 1) / ColumnBlock, w * h,
+                    b => BlurColumns(tmp, data, b * ColumnBlock, Math.Min(ColumnBlock, stride - b * ColumnBlock), stride, h, r));
             }
+        }
+
+        private static void For(int count, int pixels, Action<int> body)
+        {
+            if (pixels >= ParallelPixels)
+                Parallel.For(0, count, body);
+            else
+                for (int i = 0; i < count; i++)
+                    body(i);
         }
 
         private static int[] BoxesForGauss(double sigma, int n)
@@ -36,45 +55,61 @@ namespace Prisc.Drawing.Rendering
             return sizes;
         }
 
-        // sliding-window box blurs; samples outside the image count as zero (fully transparent),
-        // so a caller blurring a cut-out region must pad it by the blur reach
-        private static void BoxBlurH(byte[] src, byte[] dst, int w, int h, int r, int channels)
+        // sum / div as a multiply and shift, exact for sums up to 255 * div with div below 65536
+        private static ulong Reciprocal(int div) => (1UL << 40) / (ulong)div + 1;
+
+        private static void BlurRow(byte[] src, byte[] dst, int start, int w, int r, int channels)
         {
-            var div = 2 * r + 1;
+            var scale = Reciprocal(2 * r + 1);
             for (int c = 0; c < channels; c++)
             {
-                for (int y = 0; y < h; y++)
+                var first = start + c;
+                var last = first + (w - 1) * channels;
+
+                // the window around x = -1, all of whose left half is the edge pixel
+                var sum = src[first] * (r + 1);
+                for (int k = 0; k < Math.Min(r, w); k++)
+                    sum += src[first + k * channels];
+                if (r > w)
+                    sum += src[last] * (r - w);
+
+                for (int x = 0; x < w; x++)
                 {
-                    var row = y * w;
-                    var sum = 0;
-                    for (int x = 0; x < Math.Min(r, w); x++)
-                        sum += src[(row + x) * channels + c];
-                    for (int x = 0; x < w; x++)
-                    {
-                        if (x + r < w) sum += src[(row + x + r) * channels + c];
-                        dst[(row + x) * channels + c] = (byte)(sum / div);
-                        if (x - r >= 0) sum -= src[(row + x - r) * channels + c];
-                    }
+                    sum += src[x + r < w ? first + (x + r) * channels : last];
+                    sum -= src[x - r - 1 >= 0 ? first + (x - r - 1) * channels : first];
+                    dst[first + x * channels] = (byte)(((ulong)sum * scale) >> 40);
                 }
             }
         }
 
-        private static void BoxBlurV(byte[] src, byte[] dst, int w, int h, int r, int channels)
+        // a block of columns at once: width is in bytes, and every byte is its own channel
+        private static void BlurColumns(byte[] src, byte[] dst, int start, int width, int stride, int h, int r)
         {
-            var div = 2 * r + 1;
-            for (int c = 0; c < channels; c++)
+            var scale = Reciprocal(2 * r + 1);
+            Span<int> sums = stackalloc int[ColumnBlock];
+            sums = sums.Slice(0, width);
+
+            var first = src.AsSpan(start, width);
+            var last = src.AsSpan(start + (h - 1) * stride, width);
+            for (int i = 0; i < width; i++)
+                sums[i] = first[i] * (r + 1) + (r > h ? last[i] * (r - h) : 0);
+            for (int k = 0; k < Math.Min(r, h); k++)
             {
-                for (int x = 0; x < w; x++)
+                var row = src.AsSpan(start + k * stride, width);
+                for (int i = 0; i < width; i++)
+                    sums[i] += row[i];
+            }
+
+            for (int y = 0; y < h; y++)
+            {
+                var add = y + r < h ? src.AsSpan(start + (y + r) * stride, width) : last;
+                var drop = y - r - 1 >= 0 ? src.AsSpan(start + (y - r - 1) * stride, width) : first;
+                var to = dst.AsSpan(start + y * stride, width);
+                for (int i = 0; i < width; i++)
                 {
-                    var sum = 0;
-                    for (int y = 0; y < Math.Min(r, h); y++)
-                        sum += src[(y * w + x) * channels + c];
-                    for (int y = 0; y < h; y++)
-                    {
-                        if (y + r < h) sum += src[((y + r) * w + x) * channels + c];
-                        dst[(y * w + x) * channels + c] = (byte)(sum / div);
-                        if (y - r >= 0) sum -= src[((y - r) * w + x) * channels + c];
-                    }
+                    var sum = sums[i] + add[i] - drop[i];
+                    sums[i] = sum;
+                    to[i] = (byte)(((ulong)sum * scale) >> 40);
                 }
             }
         }

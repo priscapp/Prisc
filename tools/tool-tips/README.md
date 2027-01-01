@@ -2,8 +2,9 @@
 
 The looping demos shown in the rich flyouts behind the buttons on the image editor's drawing tool
 strip (Pan, Selection, Rectangle, Filled Rectangle, Ellipse, Line, Arrow, Measure, Pen, Brush,
-Highlighter, Step Count, Text, Sticky Note, Obscure). Each flyout is a header with the tool's
-keyboard shortcut as a keycap beside it (top-right of the card), a short description, and a demo GIF.
+Highlighter, Step Count, Text, Sticky Note, Obscure, Bucket Fill). Each flyout is a header with the
+tool's keyboard shortcut as a keycap beside it (top-right of the card), a short description, and a
+demo GIF.
 
 The shortcut is the card's business, not the GIF's: `ToolTipCard.Shortcut` draws the keycap, and
 the letter comes from the `ToolRegistry` entry in `EditorWindow.axaml.cs`, the same field the bare
@@ -166,7 +167,7 @@ Storyboard: `OPEN = 3`; `Storyboard().add(name, n)`, `.total`, `.at(i) -> (name,
 
 Cursor: `cursor(img, x, y, kind="default", s=1.0, pressed=False)` pastes the real cursor with its
 hotspot on (x, y) at `CURSOR_PX * s` px (92 % while pressed). Kinds: `default, rect, ellipse, line,
-arrow, measure, pen, numerical, text, stickynote, obscure, move, rotate, sizeall, grab, grabbing,
+arrow, measure, pen, numerical, text, stickynote, bucketfill, obscure, move, rotate, sizeall, grab, grabbing,
 size0..size35`. `brush_cursor(d, x, y, diameter)` draws the brush ring. `press_pulse(d, x, y, t)`
 is the accent ring that marks every press and release (t 0..1 over 4 frames).
 `highlighter_cursor(d, x, y, w, h)` draws the highlighter's tip outline (white inside, black outside).

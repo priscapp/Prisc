@@ -140,6 +140,23 @@ namespace Prisc.Config
             set => Set(ref _scale, value);
         }
 
+        public const double DefaultTolerance = 10;
+
+        /// <summary>How far from the clicked color a bucket fill reaches, in percent.</summary>
+        public double Tolerance
+        {
+            get => _tolerance ?? DefaultTolerance;
+            set => Set(ref _tolerance, value);
+        }
+
+        /// <summary>Whether a bucket fill stays within the connected area that was clicked, or takes
+        /// every match in the image.</summary>
+        public bool Contiguous
+        {
+            get => _contiguous ?? true;
+            set => Set(ref _contiguous, value);
+        }
+
         /// <summary>Soft corners for new outlined rectangles (≈ 4× the default stroke).</summary>
         public const double DefaultRectangleCornerRadius = 12;
 
@@ -202,6 +219,8 @@ namespace Prisc.Config
             FillColor = d.FillColor;
             AutoFill = d.AutoFill;
             Scale = d.Scale;
+            Tolerance = d.Tolerance;
+            Contiguous = d.Contiguous;
         }
 
         /// <summary>A detached copy (no PropertyChanged subscribers carried over), keeping which
@@ -222,6 +241,8 @@ namespace Prisc.Config
             _scale = _scale,
             _fillColor = _fillColor,
             _autoFill = _autoFill,
+            _tolerance = _tolerance,
+            _contiguous = _contiguous,
         };
 
         private FontStretch? _fontStretch;
@@ -238,6 +259,8 @@ namespace Prisc.Config
         private double? _scale;
         private Color? _fillColor;
         private bool? _autoFill;
+        private double? _tolerance;
+        private bool? _contiguous;
     }
 
     public class SettingsEditor : SimpleNotifyObject

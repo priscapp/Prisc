@@ -21,5 +21,6 @@
   <ItemGroup>
     <!-- skips (locally) or fails (PRISC_INTEROP_REQUIRED=1) a test that needs prisc_interop -->
     <Compile Include="..\Prisc.Interop\Testing\InteropTestGate.cs" Link="InteropTestGate.cs" />
+    <None Include="..\Prisc.Ui\Assets\Fonts\Inter\Inter-Regular.ttf" Link="Inter-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

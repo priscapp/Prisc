@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 
 namespace Prisc.Drawing.History
@@ -43,6 +46,7 @@ namespace Prisc.Drawing.History
         private static readonly IFieldCodec _size = new SizeCodec();
         private static readonly IFieldCodec _rect = new RectCodec();
         private static readonly IFieldCodec _obscuredShapes = new ObscuredShapeArrayCodec();
+        private static readonly IFieldCodec _imageEffects = new ImageEffectArrayCodec();
         private static readonly IFieldCodec _pathAnchors = new PathAnchorArrayCodec();
         private static readonly IFieldCodec _brushSamples = new BrushSampleArrayCodec();
 
@@ -53,6 +57,7 @@ namespace Prisc.Drawing.History
             if (fieldType == typeof(Size)) return _size;
             if (fieldType == typeof(Rect)) return _rect;
             if (fieldType == typeof(GraphicImage.ObscuredShape[])) return _obscuredShapes;
+            if (fieldType == typeof(ImageEffect[])) return _imageEffects;
             if (fieldType == typeof(PathAnchor[])) return _pathAnchors;
             if (fieldType == typeof(GraphicBrush.Sample[])) return _brushSamples;
 
@@ -208,6 +213,39 @@ namespace Prisc.Drawing.History
             private static bool ShapeEquals(in GraphicImage.ObscuredShape x, in GraphicImage.ObscuredShape y) =>
                 PointEquals(x.P0, y.P0) && PointEquals(x.P1, y.P1) && PointEquals(x.P2, y.P2) &&
                 PointEquals(x.P3, y.P3) && DoubleEquals(x.BlurRadius, y.BlurRadius) && x.Mode == y.Mode;
+        }
+
+        /// <summary>
+        /// GraphicImage._effects. Both the array and its elements are immutable, so a capture is the
+        /// reference itself and comparing two versions of the list is mostly comparing references.
+        /// Changed lists are diffed by the oracle's own code over their JSON, so a new effect kind
+        /// needs nothing here.
+        /// </summary>
+        private sealed class ImageEffectArrayCodec : IFieldCodec
+        {
+            public object Capture(object value) => value;
+
+            public bool AreEqual(object before, object after)
+            {
+                if (ReferenceEquals(before, after)) return true;
+                if (before is not ImageEffect[] b || after is not ImageEffect[] a || b.Length != a.Length) return false;
+                for (int i = 0; i < b.Length; i++)
+                    if (!ReferenceEquals(b[i], a[i]))
+                        return JsonNode.DeepEquals(ToJson(b), ToJson(a));
+                return true;
+            }
+
+            public void EmitPaths(string prefix, object before, object after, SortedSet<string> changes)
+            {
+                if (AreEqual(before, after)) return;
+                if (before == null || after == null)
+                    changes.Add(prefix);
+                else
+                    UndoManager.DiffChildren(prefix, ToJson(before), ToJson(after), changes);
+            }
+
+            private static JsonNode ToJson(object effects) =>
+                JsonSerializer.SerializeToNode((ImageEffect[])effects, GraphicsSerializer.Options);
         }
 
         /// <summary>

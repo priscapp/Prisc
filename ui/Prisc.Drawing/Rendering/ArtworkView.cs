@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Media;
+using Prisc.Drawing.Graphics;
 
 namespace Prisc.Drawing.Rendering
 {
@@ -41,9 +42,32 @@ namespace Prisc.Drawing.Rendering
                 // invalidation mid-render); the pending validator tick performs the raise
                 ContentBounds: list.GetContentBoundsForRender(),
                 Hovered: _canvas.HoveredGraphic,
-                HoveredSet: _canvas.HoveredGraphics);
+                HoveredSet: _canvas.HoveredGraphics,
+                EffectImage: GetEffectImage(list));
 
             SceneRenderer.Render(context, list.GraphicsSnapshot(), in options);
+        }
+
+        /// <summary>The image whose effects are outlined: the only thing selected, while the pointer
+        /// (or a pan, which is usually just a held key) could go on to pick one of them. An effect
+        /// that is selected already is marked with any tool, as a selected graphic is.</summary>
+        private GraphicImage GetEffectImage(GraphicCollection list)
+        {
+            // not list.SelectedItems, which may raise
+            GraphicBase selected = null;
+            foreach (var g in list.GraphicsSnapshot())
+            {
+                if (!g.IsSelected)
+                    continue;
+                if (selected != null)
+                    return null;
+                selected = g;
+            }
+
+            return selected is GraphicImage { Hidden: false, Editing: false } image
+                   && (_canvas.Tool is ToolType.Pointer or ToolType.None || image.SelectedEffect != null)
+                ? image
+                : null;
         }
     }
 }

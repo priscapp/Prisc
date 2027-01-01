@@ -37,6 +37,8 @@ namespace Prisc.UI.Controls
         CornerRadius,
         DashStyle,
         ObscureMode,
+        Tolerance,
+        Contiguous,
     }
 
     /// <summary>One field of a style: the skill that brings it on, its label, the values it edits
@@ -72,6 +74,8 @@ namespace Prisc.UI.Controls
             new(Skill.Radius, "Radius", new[] { StyleValue.CornerRadius }),
             new(Skill.DashStyle, "Dash", new[] { StyleValue.DashStyle }),
             new(Skill.ObscureMode, "Mode", new[] { StyleValue.ObscureMode }),
+            new(Skill.Tolerance, "Tolerance", new[] { StyleValue.Tolerance }),
+            new(Skill.Contiguous, "Contiguous", new[] { StyleValue.Contiguous }),
         };
 
         /// <summary>Where the values live on a <see cref="DrawingCanvas"/>.</summary>
@@ -92,6 +96,8 @@ namespace Prisc.UI.Controls
             [StyleValue.CornerRadius] = nameof(DrawingCanvas.CornerRadius),
             [StyleValue.DashStyle] = nameof(DrawingCanvas.DashStyle),
             [StyleValue.ObscureMode] = nameof(DrawingCanvas.ObscureMode),
+            [StyleValue.Tolerance] = nameof(DrawingCanvas.FillTolerance),
+            [StyleValue.Contiguous] = nameof(DrawingCanvas.FillContiguous),
         };
 
         /// <summary>Where the values live on a <see cref="SavedToolSettings"/> (no angle: a tool
@@ -112,6 +118,8 @@ namespace Prisc.UI.Controls
             [StyleValue.CornerRadius] = nameof(SavedToolSettings.CornerRadius),
             [StyleValue.DashStyle] = nameof(SavedToolSettings.DashStyle),
             [StyleValue.ObscureMode] = nameof(SavedToolSettings.ObscureMode),
+            [StyleValue.Tolerance] = nameof(SavedToolSettings.Tolerance),
+            [StyleValue.Contiguous] = nameof(SavedToolSettings.Contiguous),
         };
 
         private readonly object _source;
@@ -193,6 +201,15 @@ namespace Prisc.UI.Controls
                     return DropDown(StyleValue.DashStyle, DrawingCanvas.DashStyleValues, tip: null);
                 case Skill.ObscureMode:
                     return DropDown(StyleValue.ObscureMode, DrawingCanvas.ObscureModeValues, "How obscured regions are rendered");
+                case Skill.Tolerance:
+                    return Spinner(StyleValue.Tolerance, min: 0, max: 100, step: 5, suffix: "%");
+                case Skill.Contiguous:
+                {
+                    var box = new CaptionedCheckBox { Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    ToolTip.SetTip(box, "Fill only the area connected to the click, not every match in the image");
+                    box.Bind(CaptionedCheckBox.IsCheckedProperty, Bind(StyleValue.Contiguous));
+                    return box;
+                }
                 default:
                     throw new ArgumentOutOfRangeException(nameof(field), field.Skill, "No style field for this skill.");
             }

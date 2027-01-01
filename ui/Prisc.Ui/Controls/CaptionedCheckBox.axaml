@@ -55,6 +55,7 @@
                                    Grid.Row="1"
                                    HorizontalAlignment="Center"
                                    FontSize="10"
+                                   IsVisible="{TemplateBinding Caption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                    Text="{TemplateBinding Caption}" />
                     </Grid>
                 </Panel>

@@ -534,7 +534,7 @@ _CURSOR_DIR = os.path.join(REPO_ROOT, "ui", "Prisc.Drawing", "Cursors")
 _CURSOR_FILES = {
     "default": "Default", "rect": "Rect", "ellipse": "Ellipse", "line": "Line", "arrow": "Arrow",
     "measure": "Measure", "pen": "Pen", "numerical": "Numerical", "text": "Text",
-    "stickynote": "StickyNote", "obscure": "Obscure", "move": "Move", "rotate": "Rotate",
+    "stickynote": "StickyNote", "bucketfill": "BucketFill", "obscure": "Obscure", "move": "Move", "rotate": "Rotate",
     "sizeall": "SizeAll", "grab": "Grab", "grabbing": "Grabbing",
 }
 for _k in range(36):

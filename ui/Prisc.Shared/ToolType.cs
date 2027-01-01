@@ -21,5 +21,6 @@ namespace Prisc
         Brush, // freehand ink
         Highlighter, // freehand translucent chisel ink
         Eraser, // overlay-only (draw on screen): deletes what it hovers/marquees; never on the editor toolbar
+        BucketFill, // fills an area of an image, as an effect on it
     };
 }
