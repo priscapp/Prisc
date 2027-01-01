@@ -4,6 +4,10 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <RootNamespace>Prisc.Drawing</RootNamespace>
+    <!-- for IBitmapImpl only: MacCursorBitmap hands the macOS cursor backend a PNG that says its DPI.
+         AVA3001 is the reminder that such APIs can change, which the exact version below covers -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);AVA3001</MSBuildWarningsAsMessages>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
