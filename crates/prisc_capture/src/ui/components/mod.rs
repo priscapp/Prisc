@@ -138,7 +138,7 @@ pub fn compose(ctx: &egui::Context, inputs: &HostInputs, monitor: UiMonitor) -> 
         out = panel::show::show(ctx, p, monitor, o.overlays_visible);
     }
     if let Some(x) = &o.ocr {
-        ocr::show::show(ctx, &painter, x, &monitor);
+        ocr::show::show(ctx, &painter, x, &monitor, out.over_tray);
     }
     if let Some(x) = &o.scope {
         // The reticle stands in for the hidden OS pointer — but not over
