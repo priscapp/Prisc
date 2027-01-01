@@ -31,6 +31,12 @@ namespace Prisc.Drawing
 
         /// <summary>A background fill color, separate from the (foreground) color.</summary>
         Fill = 1 << 15,
+
+        /// <summary>How close to the clicked color a bucket fill takes, in percent.</summary>
+        Tolerance = 1 << 16,
+
+        /// <summary>Whether a bucket fill stops at the edge of the clicked area.</summary>
+        Contiguous = 1 << 17,
     }
 
     /// <summary>

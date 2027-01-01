@@ -19,8 +19,8 @@ namespace Prisc.Drawing.Tests
     /// behave exactly like a graphic freshly deserialized from the pre-mutation snapshot. A missed
     /// transient/cache invalidation in <c>OnFieldsRestored</c> (a stale image obscure overlay, a
     /// stale cached bounds) would surface here as a Bounds or hit-test divergence from the fresh
-    /// reference. The cache that lives OUTSIDE the RenderCache sidecar — image
-    /// <c>_imageObscured</c>, which the conservative bare-raise clear does not touch — is asserted
+    /// reference. The cache that lives OUTSIDE the RenderCache sidecar — an
+    /// image's composed effects, which the conservative bare-raise clear does not touch — is asserted
     /// directly.
     /// </summary>
     public class InPlaceRestoreTests
@@ -32,12 +32,8 @@ namespace Prisc.Drawing.Tests
 
         private static readonly DpiScale Dpi = new DpiScale(1, 1);
 
-        private static readonly FieldInfo ImgObscured =
-            typeof(GraphicImage).GetField("_imageObscured", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ImgSource =
             typeof(GraphicImage).GetField("_imageSource", BindingFlags.Instance | BindingFlags.NonPublic);
-        private static readonly MethodInfo ImgUpdateObscure =
-            typeof(GraphicImage).GetMethod("UpdateObscureCache", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // ====================================================================
         // Generic bounds + hit-test parity (rect / filled-rect / ellipse / line / arrow / text / count)
@@ -102,12 +98,12 @@ namespace Prisc.Drawing.Tests
         }
 
         // ====================================================================
-        // Image — the obscure overlay (_imageObscured, also OUTSIDE the RenderCache) must be dropped
-        // when obscuredShapes is restored, while the decoded source (unaffected) is kept
+        // Image — the composed effects (also OUTSIDE the RenderCache) must be dropped when the
+        // effects are restored, while the decoded source (unaffected) is kept
         // ====================================================================
 
         [AvaloniaFact]
-        public void Image_UndoOfPixelate_DropsObscureOverlay_KeepsDecode()
+        public void Image_UndoOfPixelate_DropsTheComposite_KeepsDecode()
         {
             var dir = Directory.CreateTempSubdirectory();
             try
@@ -129,14 +125,14 @@ namespace Prisc.Drawing.Tests
                 };
                 canvas.AddCommandToHistory(false);
 
-                // build the pixelate overlay so there is a stale cache to drop
-                Assert.True((bool)ImgUpdateObscure.Invoke(img, null));
-                Assert.NotNull(ImgObscured.GetValue(img));
+                // compose the obscure so there is a stale result to drop
+                Assert.NotSame(src, img.GetComposite());
 
                 canvas.Undo();
 
                 Assert.Empty(img.ObscuredShapes);
-                Assert.Null(ImgObscured.GetValue(img));  // OnFieldsRestored dropped the stale overlay
+                Assert.Empty(img.Effects);
+                Assert.Same(src, img.GetComposite());     // no effects left, so the source itself is drawn
                 Assert.Same(src, img.ImageSource);        // a non-source edit keeps the decoded bitmap
             }
             finally

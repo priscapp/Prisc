@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, Pos2};
 
 use crate::interaction::{InteractionState, OcrState};
+use crate::ocr::OcrLine;
 use crate::render::window::WindowSet;
 use crate::selection::intersect_rects;
 use crate::settings::CapturerSettings;
@@ -543,6 +544,17 @@ impl EguiHosts {
         FontInstall::Installed
     }
 
+    /// The outlines of a recognition's bubbles. They follow from how the
+    /// overlay's font fits each line, and only a context can measure text. Any
+    /// host's will do: the answer is in physical px and the fonts are the same.
+    /// `dpi` is the scale of the monitor the text is on.
+    pub fn bubble_outlines(&self, lines: &[OcrLine], dpi: f32) -> Vec<ScreenRectF> {
+        self.monitors
+            .first()
+            .map(|h| ocr::show::bubble_outlines(&h.ctx, lines, dpi))
+            .unwrap_or_default()
+    }
+
     /// True once no host still owes the pass that applies a `set_fonts`. The
     /// OCR release waits on this so the reveal never lands on a frame whose
     /// atlas is still the Inter-only one.
@@ -866,6 +878,7 @@ mod tests {
                 ocr: Some(ocr::show::OcrInputs {
                     region,
                     radius: 8.0,
+                    accent: Color32::RED,
                     phase: ocr::show::Phase::Lifted {
                         anchor,
                         req: 1,
@@ -875,6 +888,7 @@ mod tests {
                             full_text: String::new(),
                             text_angle: 0.0,
                         }),
+                        bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
                     },
                 }),
                 ..Default::default()

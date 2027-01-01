@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Prisc.Drawing.Rendering;
 
@@ -19,7 +20,8 @@ namespace Prisc.Drawing.Tools
             None,
             Move, // object(s) are moved
             HandleDrag, // object is edited via dragging a handle (e.g. resize, rotate)
-            GroupSelection
+            GroupSelection,
+            EffectDrag // an effect of the selected image is moved or resized
         }
 
         private SelectionMode _selectMode = SelectionMode.None;
@@ -43,6 +45,15 @@ namespace Prisc.Drawing.Tools
         private const double ClickSlop = 4;
         private GraphicBase _lockedPress;
         private Point _pressRoot;
+
+        // An effect drag always works from where the effect was at the press, in image pixels. The
+        // quad is null for an effect that cannot move; its press is held so that the image does
+        // not move instead.
+        private GraphicImage _effectImage;
+        private string _effectId;
+        private EffectQuad? _effectStart;
+        private Point _effectPress;
+        private int _effectHandle;
 
         bool _wasEdit;
 
@@ -110,6 +121,9 @@ namespace Prisc.Drawing.Tools
         {
             var wpfPt = s.Position;
             _lastPointRoot = CanvasToRoot(drawingCanvas, s.Position);
+
+            if (TryPressSelectedEffect(drawingCanvas, s))
+                return;
 
             int handleNumber;
             var graphic = MakeHitTest(drawingCanvas, wpfPt, out handleNumber, includeLocked: true);
@@ -195,8 +209,81 @@ namespace Prisc.Drawing.Tools
             }
         }
 
+        /// <summary>With an effect selected, a press on one of its handles or on the effect itself is
+        /// about the effect. Any other press deselects it and goes on as usual.</summary>
+        private bool TryPressSelectedEffect(DrawingCanvas drawingCanvas, PointerState s)
+        {
+            if (drawingCanvas.SelectedEffect is not { } effect)
+                return false;
+
+            var image = (GraphicImage)drawingCanvas.GraphicsList.SelectedItems[0];
+            var handle = HitTestSelectedEffect(drawingCanvas, image, s.Position);
+            if (handle < 0)
+            {
+                drawingCanvas.ClearEffectSelection();
+                return false;
+            }
+
+            _effectImage = image;
+            _effectId = effect.Id;
+            _effectStart = (effect as IQuadEffect)?.Quad;
+            _effectPress = image.CanvasToImage(s.Position);
+            _effectHandle = handle;
+
+            _selectMode = SelectionMode.EffectDrag;
+            _wasEdit = false;
+            drawingCanvas.SetHoveredGraphic(null);
+            drawingCanvas.CaptureMouse(s.Pointer);
+            return true;
+        }
+
+        /// <summary>The handle of the selected effect at a point, 0 for the effect's body, or -1. The
+        /// body counts only where its image is the topmost graphic.</summary>
+        private int HitTestSelectedEffect(DrawingCanvas drawingCanvas, GraphicImage image, Point point)
+        {
+            var handle = EffectChrome.HitTestHandle(image, point, drawingCanvas.CanvasUiElementScale);
+            if (handle > 0)
+                return handle;
+
+            var effect = image.SelectedEffect;
+            return !image.Locked && effect.IsVisible(image) && effect is IRegionEffect region
+                   && ReferenceEquals(MakeHitTest(drawingCanvas, point, out _, includeLocked: true), image)
+                   && region.HitTest(image, image.CanvasToImage(point))
+                ? 0
+                : -1;
+        }
+
+        internal bool IsOnSelectedEffect(DrawingCanvas drawingCanvas, Point point) =>
+            HitTestSelectedEffect(drawingCanvas, (GraphicImage)drawingCanvas.GraphicsList.SelectedItems[0], point) >= 0;
+
+        private void DragEffect(PointerState s)
+        {
+            if (_effectStart is not { } start)
+                return;
+
+            var p = _effectImage.CanvasToImage(s.Position);
+            if (_effectHandle > 0)
+                _effectImage.ResizeQuadEffect(_effectId, start, _effectHandle, p, (s.Modifiers & KeyModifiers.Shift) != 0);
+            else
+                _effectImage.MoveQuadEffect(_effectId, start, p - _effectPress);
+        }
+
         private void SetHitTest(DrawingCanvas drawingCanvas, Point point)
         {
+            if (drawingCanvas.SelectedEffect is { } effect)
+            {
+                var image = (GraphicImage)drawingCanvas.GraphicsList.SelectedItems[0];
+                var hit = HitTestSelectedEffect(drawingCanvas, image, point);
+                if (hit >= 0)
+                {
+                    drawingCanvas.SetHoveredGraphic(null);
+                    drawingCanvas.Cursor = effect is not IQuadEffect quad ? HelperFunctions.DefaultCursor
+                        : hit == 0 ? CursorResources.Move
+                        : EffectChrome.GetHandleCursor(image, quad.Quad, hit);
+                    return;
+                }
+            }
+
             int handleNumber;
             var graphic = MakeHitTest(drawingCanvas, point, out handleNumber, includeLocked: true);
             drawingCanvas.SetHoveredGraphic(graphic);
@@ -315,6 +402,10 @@ namespace Prisc.Drawing.Tools
                     // Resize selection rectangle
                     drawingCanvas[drawingCanvas.Count - 1].MoveHandleTo(wpfPt, 5);
                     break;
+
+                case SelectionMode.EffectDrag:
+                    DragEffect(s);
+                    break;
             }
         }
 
@@ -324,6 +415,7 @@ namespace Prisc.Drawing.Tools
         /// </summary>
         public override void OnMouseUp(DrawingCanvas drawingCanvas, PointerState s)
         {
+            _effectImage = null;
             if (!drawingCanvas.IsMouseCaptured)
             {
                 drawingCanvas.Cursor = HelperFunctions.DefaultCursor;

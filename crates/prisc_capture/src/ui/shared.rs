@@ -263,6 +263,7 @@ mod tests {
             region,
             dpi_scale: 1.0,
             outcome: dummy_outcome(),
+            bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
         };
         assert_eq!(active_panel_set(true, false, &lifted), Some(PanelButtonSet::Ocr));
     }
@@ -290,6 +291,7 @@ mod tests {
             region: ScreenRect::from_xy_size(0, 0, 10, 10),
             dpi_scale: 1.0,
             outcome: dummy_outcome(),
+            bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
         };
         assert_eq!(active_panel_set(true, true, &lifted), Some(PanelButtonSet::ScrollPick));
         assert_eq!(active_panel_set(false, false, &lifted), None);

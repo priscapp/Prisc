@@ -167,6 +167,10 @@ namespace Prisc.Drawing
             {
                 _selectionDirty = true;
             }
+            else if (e.PropertyName == nameof(GraphicImage.SelectedEffect))
+            {
+                OnPropertyChanged(nameof(GraphicImage.SelectedEffect)); // transient too, and rare
+            }
             else
             {
                 // history dirt (§B.2), including bare raises from Move/MoveHandleTo. IsSelected is

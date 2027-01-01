@@ -16,6 +16,7 @@ use crate::image_extract::{extract_selection_bgra, extract_selection_bgra_with_p
 use crate::interaction::{
     InteractionController, InteractionEffects, InteractionState, MouseVelocityTracker, OcrNotice, OcrNoticeKind, OcrState,
 };
+use crate::ocr::bubbles::Bubbles;
 use crate::ocr::{self, OcrError, OcrOutcome, OcrRequest};
 use crate::render::protocol::PeekCommand;
 use crate::render::window::{set_hardware_cursor_visible, WindowHandle, WindowSet};
@@ -338,7 +339,11 @@ pub fn reticle_stands_in(scroll_pick_mode: bool, overlays_visible: bool, hittest
 /// the pointer there — but only the interior: the tray and the resize
 /// handles are live, and they keep their own cursors.
 fn cursor_for(input: &InteractionState, over_button: bool, over_tray: bool) -> CursorIcon {
-    if reticle_stands_in(
+    let bubble = input.ocr.bubble_cursor();
+    if bubble == Some(CursorIcon::Grabbing) {
+        // A held bubble keeps the hand even where it is carried over the tray.
+        CursorIcon::Grabbing
+    } else if reticle_stands_in(
         input.scroll_pick_mode,
         input.overlays_visible,
         input.hittest,
@@ -356,8 +361,9 @@ fn cursor_for(input: &InteractionState, over_button: bool, over_tray: bool) -> C
         CursorIcon::Default
     } else if input.ocr.active() {
         // The selection is frozen for the whole of OCR mode: resize
-        // arrows would promise an interaction it no longer offers.
-        CursorIcon::Default
+        // arrows would promise an interaction it no longer offers. What can
+        // be moved is the text bubbles.
+        bubble.unwrap_or(CursorIcon::Default)
     } else {
         input.hittest.cursor()
     }
@@ -533,6 +539,12 @@ fn broadcast_ui_state(
         Instant::now(),
     );
     let cursor_pt = to_screen_point(cycle.input.virtual_cursor);
+    // Here rather than in `CursorMoved`, so a bubble that rises under a
+    // resting pointer lights up too.
+    cycle
+        .input
+        .ocr
+        .track_bubbles(cycle.input.virtual_cursor);
 
     let hovered_monitor_name = monitors
         .iter()
@@ -1059,6 +1071,11 @@ impl App {
                             req,
                             region,
                             dpi_scale,
+                            bubbles: Arc::new(Bubbles::new(
+                                cycle
+                                    .egui
+                                    .bubble_outlines(&outcome.lines, dpi_scale),
+                            )),
                             outcome: Arc::new(outcome),
                         };
                         // Entering the mode clears any stale failure pill —
@@ -2670,9 +2687,18 @@ impl ApplicationHandler for App {
                             // The selection is frozen under the lifted
                             // lines — their geometry was computed against
                             // it — so drag/resize never arms while OCR mode
-                            // is active; a click outside the panel simply
-                            // does nothing there.
-                            if !cycle.input.ocr.active() {
+                            // is active. What a press can pick up there is
+                            // one of the bubbles; anywhere else it does
+                            // nothing.
+                            if cycle.input.ocr.active() {
+                                if cycle
+                                    .input
+                                    .ocr
+                                    .press_bubble(cycle.input.virtual_cursor)
+                                {
+                                    self.broadcast_and_settle_pointer(id);
+                                }
+                            } else {
                                 let drag_mode = match cycle.input.hittest {
                                     Hittest::Inside => Some(DragMode::Move),
                                     Hittest::Outside => None,
@@ -2694,6 +2720,10 @@ impl ApplicationHandler for App {
                         broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
                     }
                     ElementState::Released => {
+                        if cycle.input.ocr.release_bubble() {
+                            self.broadcast_and_settle_pointer(id);
+                            return;
+                        }
                         let finalizing = cycle.input.mouse_down && !cycle.input.captured && cycle.input.selection.is_some();
                         let was_dragging = cycle.input.dragging;
                         let was_move_drag = matches!(cycle.input.drag_mode, Some(DragMode::Move));
@@ -3016,6 +3046,7 @@ mod tests {
             region: ScreenRect::from_xy_size(0, 0, 10, 10),
             dpi_scale: 1.0,
             outcome: dummy_outcome(),
+            bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
         };
         assert_eq!(default_action(&i), Some(Command::OcrCopy));
     }

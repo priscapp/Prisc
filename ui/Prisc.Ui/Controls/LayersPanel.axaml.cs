@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Reflection;
 using System.Windows.Input;
 using Avalonia;
@@ -13,6 +14,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Prisc.Drawing;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Prisc.UI.Helpers;
 
@@ -24,8 +26,9 @@ namespace Prisc.UI.Controls
     /// exposes only coarse signals (StructureChanged + SelectedItems/Count PropertyChanged);
     /// per-graphic PropertyChanged subscriptions are unsafe because reorders drop them
     /// (RemoveAt calls DisconnectFromParent). Mutations go through the canvas's public
-    /// panel seam (ToggleHidden/ToggleLocked/SetPanelSelection/MoveGraphicToIndex) so every
-    /// change is committed to undo history by the canvas itself.
+    /// panel seam (ToggleHidden/ToggleLocked/DeleteGraphic/SetPanelSelection/MoveGraphicToIndex, and the *Effect
+    /// methods for the effects of an image, which are listed under it) so every change is committed
+    /// to undo history by the canvas itself.
     /// </summary>
     public partial class LayersPanel : UserControl, IRowReorderDragHost
     {
@@ -52,9 +55,12 @@ namespace Prisc.UI.Controls
         private ControlTheme _rowButtonTheme;
 
         /// <summary>The graphics of the current build, in display order (0 = top of the panel =
-        /// front of the z-stack) — index i is row i of <c>rowsHost</c>. The reorder drag works in
-        /// this space.</summary>
+        /// front of the z-stack).</summary>
         private readonly List<GraphicBase> _rowGraphics = new List<GraphicBase>();
+
+        /// <summary>What each row of <c>rowsHost</c> stands for: a graphic, or one of the effects of
+        /// an image, which are listed under it. The reorder drag works in this space.</summary>
+        private readonly List<(GraphicBase Graphic, ImageEffect Effect)> _rows = new List<(GraphicBase, ImageEffect)>();
         private readonly RowReorderDrag _drag;
 
         /// <summary>Where a shift-click range starts: the row last clicked without Shift. Held as
@@ -140,6 +146,7 @@ namespace Prisc.UI.Controls
             // signal for field-only changes (Hidden/Locked round-trips via undo raise neither
             // StructureChanged nor a SelectedItems/Count PropertyChanged)
             _canvas.StateUpdated += OnCanvasStateUpdated;
+            _canvas.EffectSelectionChanged += OnCanvasEffectSelectionChanged;
             HookCollection(_canvas.GraphicsList);
             _hooked = true;
         }
@@ -151,6 +158,7 @@ namespace Prisc.UI.Controls
 
             _canvas.PropertyChanged -= OnCanvasPropertyChanged;
             _canvas.StateUpdated -= OnCanvasStateUpdated;
+            _canvas.EffectSelectionChanged -= OnCanvasEffectSelectionChanged;
             UnhookCollection();
             _hooked = false;
         }
@@ -186,6 +194,8 @@ namespace Prisc.UI.Controls
         }
 
         private void OnCanvasStateUpdated(object sender, StateChangedEventArgs e) => ScheduleRebuild();
+
+        private void OnCanvasEffectSelectionChanged(object sender, EventArgs e) => ScheduleRebuild();
 
         private void OnCollectionStructureChanged(object sender, EventArgs e) => ScheduleRebuild();
 
@@ -226,6 +236,7 @@ namespace Prisc.UI.Controls
 
             rowsHost.Children.Clear();
             _rowGraphics.Clear();
+            _rows.Clear();
 
             var graphics = _canvas?.GraphicsList?.GetGraphicList(false);
             bool empty = graphics == null || graphics.Length == 0;
@@ -237,7 +248,22 @@ namespace Prisc.UI.Controls
             for (int i = graphics.Length - 1; i >= 0; i--)
             {
                 _rowGraphics.Add(graphics[i]);
-                rowsHost.Children.Add(BuildRow(graphics[i], displayIndex: graphics.Length - 1 - i, draggable: graphics.Length > 1));
+                _rows.Add((graphics[i], null));
+                rowsHost.Children.Add(BuildRow(graphics[i], displayIndex: _rows.Count - 1, draggable: graphics.Length > 1));
+
+                if (graphics[i] is GraphicImage image)
+                    AddEffectRows(image);
+            }
+        }
+
+        /// <summary>The effects of an image, topmost first like everything else here.</summary>
+        private void AddEffectRows(GraphicImage image)
+        {
+            var effects = image.Effects.Where(e => e.IsListed(image)).Reverse().ToArray();
+            foreach (var effect in effects)
+            {
+                _rows.Add((image, effect));
+                rowsHost.Children.Add(BuildEffectRow(image, effect, _rows.Count - 1, draggable: effects.Length > 1));
             }
         }
 
@@ -253,85 +279,36 @@ namespace Prisc.UI.Controls
         {
             var canvas = _canvas;
 
-            // GlyphIcon, not Path + Stretch.Uniform — that leaves wide glyphs hanging above the
-            // vertical center (see GlyphIcon)
-            var icon = new GlyphIcon(FindIcon(GetIconKey(g)), RowForeground)
-            {
-                Width = 14,
-                Height = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            // an image with one of its effects selected is not itself what the next edit is about
+            bool selected = g.IsSelected && g is not GraphicImage { SelectedEffect: not null };
 
-            var name = new TextBlock
-            {
-                Text = GetDisplayName(g),
-                FontSize = 12,
-                Foreground = RowForeground,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-
-            // DockPanel, not a horizontal StackPanel: a StackPanel measures its children with
-            // unbounded width, so the name never trims and a long text body runs under the row
-            // buttons. Docked left in turn, each child gets only what the ones before it left over.
-            var left = new DockPanel
-            {
-                LastChildFill = false,
-                VerticalAlignment = VerticalAlignment.Center,
-                Opacity = g.Hidden ? 0.55 : 1.0, // hidden rows are dimmed
-            };
-            left.Children.Add(icon);
-            left.Children.Add(name);
+            var grid = BuildRowGrid(GetIconKey(g), GetDisplayName(g), g.Hidden, displayIndex, draggable, out var left);
             if (g is GraphicImage)
                 left.Children.Add(BuildRasterBadge());
 
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
-
-            // drag grip, leftmost — the cell is reserved on every row so the names stay on one
-            // left edge; the dots (and the drag) are only there when there is somewhere to go
-            var grip = _drag.BuildGrip(displayIndex, draggable, GripBrush, GripHoverBrush,
-                new Thickness(3, 2, 8, 2));
-            grid.Children.Add(grip);
-
-            Grid.SetColumn(left, 1);
-            grid.Children.Add(left);
-
-            // eye + lock toggles route through the canvas seam (each is one undo step). The seam
+            // lock + eye toggles route through the canvas seam (each is one undo step). The seam
             // raises no coarse collection signal for an unselected graphic, so refresh explicitly.
-            var eye = BuildRowButton(g.Hidden ? "IconEyeOff" : "IconEye", g.Hidden ? "Show" : "Hide", () =>
-            {
-                canvas.ToggleHidden(g);
-                ScheduleRebuild();
-            });
-            Grid.SetColumn(eye, 2);
-            grid.Children.Add(eye);
-
             var lockBtn = BuildRowButton(g.Locked ? "IconLock" : "IconLockOpen", g.Locked ? "Unlock" : "Lock", () =>
             {
                 canvas.ToggleLocked(g);
                 ScheduleRebuild();
             }, iconOpacity: g.Locked ? 1.0 : 0.6);
-            Grid.SetColumn(lockBtn, 3);
+            Grid.SetColumn(lockBtn, 2);
             grid.Children.Add(lockBtn);
 
-            if (g.IsSelected)
+            var eye = BuildRowButton(g.Hidden ? "IconEyeOff" : "IconEye", g.Hidden ? "Show" : "Hide", () =>
             {
-                // sole-select first so CommandDelete's "delete selected" semantics remove only
-                // this row even when the canvas has a wider multi-selection
-                var delete = BuildRowButton("IconDelete", "Delete", () =>
-                {
-                    canvas.SetPanelSelection(g, false);
-                    ((ICommand)canvas.CommandDelete).Execute(null);
-                });
-                Grid.SetColumn(delete, 4);
-                grid.Children.Add(delete);
-            }
+                canvas.ToggleHidden(g);
+                ScheduleRebuild();
+            });
+            Grid.SetColumn(eye, 3);
+            grid.Children.Add(eye);
 
-            var row = new Border { Child = grid };
-            row.Classes.Add("layerRow");
-            if (g.IsSelected)
-                row.Classes.Add("selected");
+            var delete = BuildRowButton("IconDelete", "Delete", () => canvas.DeleteGraphic(g));
+            Grid.SetColumn(delete, 4);
+            grid.Children.Add(delete);
+
+            var row = BuildRowBorder(grid, selected);
             row.PointerPressed += (s, e) =>
             {
                 // row buttons mark their presses handled, so this only fires on the row itself
@@ -346,10 +323,115 @@ namespace Prisc.UI.Controls
                     _selectionAnchor = g;
                     _anchorSelection = [.. canvas.GraphicsList.SelectedItems];
                 }
+                canvas.ClearEffectSelection(); // a range can end on the image that was already selected
                 // reveal the row's graphic if the click just selected something off screen
                 canvas.EnsureVisible(g);
             };
-            row.ContextMenu = BuildContextMenu(g);
+            row.ContextMenu = BuildContextMenu(() => canvas.SetPanelSelection(g, false));
+            return row;
+        }
+
+        /// <summary>How far the rows of an image's effects are set in from the image's own.</summary>
+        private const double EffectRowIndent = 16;
+
+        private Control BuildEffectRow(GraphicImage image, ImageEffect effect, int displayIndex, bool draggable)
+        {
+            var canvas = _canvas;
+            bool visible = effect.IsVisible(image);
+            bool selected = image.IsSelected && image.SelectedEffect?.Id == effect.Id;
+
+            var grid = BuildRowGrid(effect.IconKey, effect.DisplayName, !visible || image.Hidden, displayIndex, draggable, out _);
+            grid.Margin = new Thickness(EffectRowIndent, 0, 0, 0);
+
+            // an effect has no lock of its own; the empty cell keeps the eyes in one column
+            var noLock = BuildRowButton("IconLockOpen", null, () => { }, iconOpacity: 0);
+            noLock.IsEnabled = false;
+            noLock.IsHitTestVisible = false;
+            Grid.SetColumn(noLock, 2);
+            grid.Children.Add(noLock);
+
+            var eye = BuildRowButton(visible ? "IconEye" : "IconEyeOff", visible ? "Hide" : "Show", () =>
+            {
+                canvas.SetEffectVisible(image, effect.Id, !visible);
+                ScheduleRebuild();
+            });
+            Grid.SetColumn(eye, 3);
+            grid.Children.Add(eye);
+
+            var delete = BuildRowButton("IconDelete", "Delete", () => canvas.DeleteEffect(image, effect.Id));
+            Grid.SetColumn(delete, 4);
+            grid.Children.Add(delete);
+
+            var row = BuildRowBorder(grid, selected);
+            row.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
+                    return;
+
+                // one effect at a time, so Ctrl and Shift mean nothing here
+                canvas.SelectEffect(image, effect.Id);
+                _selectionAnchor = image;
+                _anchorSelection = [image];
+                canvas.EnsureVisible(image, effect.Id);
+            };
+            row.ContextMenu = BuildContextMenu(() => canvas.SelectEffect(image, effect.Id));
+            return row;
+        }
+
+        /// <summary>The part every row shares: grip, icon and name, with columns left for the
+        /// buttons.</summary>
+        private Grid BuildRowGrid(string iconKey, string displayName, bool dimmed, int displayIndex, bool draggable, out DockPanel left)
+        {
+            // GlyphIcon, not Path + Stretch.Uniform — that leaves wide glyphs hanging above the
+            // vertical center (see GlyphIcon)
+            var icon = new GlyphIcon(FindIcon(iconKey), RowForeground)
+            {
+                Width = 14,
+                Height = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var name = new TextBlock
+            {
+                Text = displayName,
+                FontSize = 12,
+                Foreground = RowForeground,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+
+            // DockPanel, not a horizontal StackPanel: a StackPanel measures its children with
+            // unbounded width, so the name never trims and a long text body runs under the row
+            // buttons. Docked left in turn, each child gets only what the ones before it left over.
+            left = new DockPanel
+            {
+                LastChildFill = false,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = dimmed ? 0.55 : 1.0, // hidden rows are dimmed
+            };
+            left.Children.Add(icon);
+            left.Children.Add(name);
+
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
+
+            // drag grip, leftmost — the cell is reserved on every row so the names stay on one
+            // left edge; the dots (and the drag) are only there when there is somewhere to go
+            var grip = _drag.BuildGrip(displayIndex, draggable, GripBrush, GripHoverBrush,
+                new Thickness(3, 2, 8, 2));
+            grid.Children.Add(grip);
+
+            Grid.SetColumn(left, 1);
+            grid.Children.Add(left);
+            return grid;
+        }
+
+        private static Border BuildRowBorder(Grid grid, bool selected)
+        {
+            var row = new Border { Child = grid };
+            row.Classes.Add("layerRow");
+            if (selected)
+                row.Classes.Add("selected");
             return row;
         }
 
@@ -408,24 +490,69 @@ namespace Prisc.UI.Controls
             return (bounds.Top, bounds.Height);
         }
 
-        /// <summary>One flat list — every row may land anywhere in it.</summary>
-        (int Start, int End) IRowReorderDragHost.SlotGroup(int row) => (0, rowsHost.Children.Count - 1);
+        /// <summary>A graphic may land anywhere in the list, an effect only among those of its own
+        /// image.</summary>
+        (int Start, int End) IRowReorderDragHost.SlotGroup(int row)
+        {
+            if (_rows[row].Effect == null)
+                return (0, _rows.Count - 1);
+
+            var image = _rows[row].Graphic;
+            return (_rows.FindIndex(r => r.Graphic == image) + 1, _rows.FindLastIndex(r => r.Graphic == image));
+        }
+
+        /// <summary>A graphic cannot land between an image and its effects: such a slot goes to the
+        /// nearer end of that block.</summary>
+        int IRowReorderDragHost.SnapSlot(int row, int slot)
+        {
+            if (_rows[row].Effect != null || slot >= _rows.Count || _rows[slot].Effect == null)
+                return slot;
+
+            int above = slot, below = slot;
+            while (_rows[above].Effect != null)
+                above--;
+            while (below < _rows.Count && _rows[below].Effect != null)
+                below++;
+            return slot - above <= below - slot ? above : below;
+        }
 
         bool IRowReorderDragHost.CanBeginDrag => _canvas != null;
 
-        void IRowReorderDragHost.SetRowLifted(int row, bool lifted) =>
-            rowsHost.Children[row].Opacity = lifted ? 0.45 : 1;
+        void IRowReorderDragHost.SetRowLifted(int row, bool lifted)
+        {
+            // an image takes its effects along
+            var image = _rows[row].Effect == null ? _rows[row].Graphic : null;
+            for (int i = row; i < _rows.Count && (i == row || _rows[i].Graphic == image); i++)
+                rowsHost.Children[i].Opacity = lifted ? 0.45 : 1;
+        }
 
         void IRowReorderDragHost.Drop(int fromRow, int dropSlot)
         {
+            var (graphic, effect) = _rows[fromRow];
+            if (effect != null)
+            {
+                var targetRow = RowReorderMath.TargetRow(fromRow, dropSlot);
+                if (targetRow == fromRow || _canvas == null)
+                    return;
+
+                // the effect takes the place of the one it lands on. By id: the list also holds
+                // effects that have no row
+                var image = (GraphicImage)graphic;
+                var landsOn = _rows[targetRow].Effect.Id;
+                _canvas.MoveEffectToIndex(image, effect.Id, image.Effects.TakeWhile(e => e.Id != landsOn).Count());
+                ScheduleRebuild();
+                return;
+            }
+
             // display order is the reverse of the collection's z-order, so the display index flips
             // into a collection index; the mutation raises StructureChanged, which rebuilds this
             // whole panel (one undo step, committed by the canvas seam)
-            var target = RowReorderMath.TargetRow(fromRow, dropSlot);
-            if (target == fromRow)
+            var from = _rowGraphics.IndexOf(graphic);
+            var target = RowReorderMath.TargetRow(from, _rows.Take(dropSlot).Count(r => r.Effect == null));
+            if (target == from)
                 return;
 
-            _canvas?.MoveGraphicToIndex(_rowGraphics[fromRow], _rowGraphics.Count - 1 - target);
+            _canvas?.MoveGraphicToIndex(graphic, _rowGraphics.Count - 1 - target);
         }
 
         // The Compact chrome is the hand-picked dark palette these rows have always used; the
@@ -462,7 +589,8 @@ namespace Prisc.UI.Controls
                     Opacity = iconOpacity,
                 },
             };
-            ToolTip.SetTip(button, tip);
+            if (tip != null)
+                ToolTip.SetTip(button, tip);
             button.Click += (s, e) => action();
             return button;
         }
@@ -485,31 +613,32 @@ namespace Prisc.UI.Controls
             };
         }
 
-        private ContextMenu BuildContextMenu(GraphicBase g)
+        /// <param name="select">Selects what the row stands for.</param>
+        private ContextMenu BuildContextMenu(Action select)
         {
             var canvas = _canvas;
             var menu = new ContextMenu();
-            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveToFront, g));
-            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveForward, g));
-            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveBackward, g));
-            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveToBack, g));
+            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveToFront, select));
+            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveForward, select));
+            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveBackward, select));
+            menu.Items.Add(CreateRowMenuItem(canvas.CommandMoveToBack, select));
             menu.Items.Add(new Separator());
-            menu.Items.Add(CreateRowMenuItem(canvas.CommandDelete, g));
+            menu.Items.Add(CreateRowMenuItem(canvas.CommandDelete, select));
             return menu;
         }
 
-        /// <summary>The canvas RelayCommands operate on "the selection", so the row's graphic is
-        /// made the sole selection before the command runs (matching the panel-click semantics).</summary>
-        private MenuItem CreateRowMenuItem(RelayCommand command, GraphicBase g)
+        /// <summary>The canvas RelayCommands operate on "the selection", so the row's graphic or
+        /// effect is made the sole selection before the command runs (matching the panel-click
+        /// semantics).</summary>
+        private MenuItem CreateRowMenuItem(RelayCommand command, Action select)
         {
             var item = new MenuItem { Header = command.Text?.Replace("_", "") };
             item.Click += (s, e) =>
             {
-                var canvas = _canvas;
-                if (canvas == null)
+                if (_canvas == null)
                     return;
 
-                canvas.SetPanelSelection(g, false);
+                select();
                 ((ICommand)command).Execute(null);
             };
             return item;

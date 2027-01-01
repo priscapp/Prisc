@@ -78,7 +78,7 @@ namespace Prisc.Drawing.Graphics
         }
 
         /// <summary>Whether the selection handles are drawn and hit-tested: selected and not locked.</summary>
-        internal bool ShowsHandles => IsSelected && !Locked;
+        internal virtual bool ShowsHandles => IsSelected && !Locked;
 
         private string _id = Guid.NewGuid().ToString();
         private Color _objectColor;
@@ -250,7 +250,7 @@ namespace Prisc.Drawing.Graphics
         /// "bitmapFilePath", …) of the field slots that were written. The default nukes every
         /// derived cache — always safe. A type overrides this only
         /// to keep caches that provably don't depend on the changed fields (e.g. GraphicImage
-        /// keeps its decoded bitmaps unless an image-affecting field changed).
+        /// keeps its decoded bitmap unless the file changed).
         /// </summary>
         internal virtual void OnFieldsRestored(IReadOnlyCollection<string> changedJsonNames)
         {
@@ -271,6 +271,11 @@ namespace Prisc.Drawing.Graphics
         /// <summary>Called whenever the graphic joins <paramref name="canvas"/>'s collection (draw,
         /// paste, load, undo re-insert), for types that read canvas-level state when they lay out.</summary>
         internal virtual void OnAttached(DrawingCanvas canvas) { }
+
+        /// <summary>Called once the persisted fields have been read back from JSON (session file,
+        /// history record or clipboard), for types that convert fields saved by older versions. Not
+        /// called when undo writes captured values into a graphic: those were converted already.</summary>
+        internal virtual void OnDeserialized() { }
 
         internal virtual void Activate(DrawingCanvas canvas) { }
 
@@ -344,7 +349,11 @@ namespace Prisc.Drawing.Graphics
 
         protected virtual void DrawSingleTracker(DrawingContext ctx, int handleNum, DpiScale uiscale)
         {
-            var rectangle = GetHandleRectangle(handleNum, uiscale);
+            DrawHandle(ctx, GetHandleRectangle(handleNum, uiscale), uiscale);
+        }
+
+        internal static void DrawHandle(DrawingContext ctx, Rect rectangle, DpiScale uiscale)
+        {
             var scaledline = 1 * uiscale.DpiScaleX;
             var ellRadius = rectangle.Width / 2;
             var ellCenter = new Point(rectangle.Left + ellRadius, rectangle.Top + ellRadius);

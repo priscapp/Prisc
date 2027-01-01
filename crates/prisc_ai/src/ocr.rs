@@ -54,6 +54,7 @@
 //! [`install_panic_reporter`] for the capturer to report on our behalf.
 
 use std::io::{BufRead, BufReader, Read};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -111,7 +112,9 @@ const BOX_BORDER: u32 = 5;
 
 /// Fraction of a box's height shaved off EACH side (vertically and
 /// horizontally) after the border deflation, to approximate the glyph-ink
-/// rect the bubble renderer sizes its text from. The DB detector's unclip
+/// rect the bubble renderer fits its text to. This is the estimate
+/// [`ink_rect`] starts from, and falls back to on any side it cannot measure.
+/// The DB detector's unclip
 /// expansion (`unclip_ratio` 1.5) reports boxes ~1.4x taller than the ink:
 /// MEASURED on 7-11pt renders — 14px-ink Segoe lines came back h=20,
 /// 9px-ink Consolas lines h=13 — and the Windows.Media.Ocr word rects the
@@ -519,8 +522,13 @@ pub fn recognize(req: &OcrRequest) -> Result<OcrOutcome, OcrError> {
     let ox = req.origin.left() as f32;
     let oy = req.origin.top() as f32;
     let mut lines: Vec<OcrLine> = Vec::with_capacity(boxes.len());
-    for (r, result) in expanded.iter().zip(results) {
-        let Some((text, confidence)) = result else {
+    for ((b, r), result) in boxes.iter().zip(&expanded).zip(results) {
+        let Some(Reading {
+            text,
+            confidence,
+            ends,
+        }) = result
+        else {
             continue;
         };
         if text.trim().is_empty() || confidence < MIN_CONFIDENCE {
@@ -553,6 +561,11 @@ pub fn recognize(req: &OcrRequest) -> Result<OcrOutcome, OcrError> {
             left += d;
             right -= d;
         }
+        let [left, top, right, bottom] = {
+            let px = r.height as f32 / REC_TARGET_HEIGHT as f32;
+            let ends = (r.left as f32 + ends.0 * px, r.left as f32 + ends.1 * px);
+            ink_rect(&img, b, [left, top, right, bottom], ends)
+        };
         lines.push(OcrLine {
             text,
             // Boxes are in input-image coordinates (detection's internal
@@ -580,6 +593,172 @@ pub fn recognize(req: &OcrRequest) -> Result<OcrOutcome, OcrError> {
         // PaddleOCR reports no skew estimate; the field is diagnostic-only.
         text_angle: 0.0,
     })
+}
+
+/// Pixels searched around a detection box for the ink it may have clipped.
+const INK_MARGIN: u32 = 2;
+/// Least difference from the background, out of 255 in any one channel, for a
+/// line's ink to be measurable at all.
+const INK_MIN_CONTRAST: u8 = 24;
+/// Blank columns that separate one piece of a line from the next, as a fraction
+/// of the line's height: more than between letters, less than between an icon
+/// and its label.
+const PIECE_GAP: f32 = 0.2;
+
+/// Measure a line's glyph-ink bounds `[left, top, right, bottom]` in the
+/// image's own pixels. `estimate` is where the detector's geometry puts them,
+/// good to a few pixels; the overlay draws its text over the original's, where
+/// a few pixels show.
+///
+/// The background is the most common colour in the box, and ink is whatever
+/// stands clear of it. Each side is measured on its own, and one whose ink runs
+/// into the edge of the search window keeps the estimate: that is a border, a
+/// photo or a change of background, not the end of a letter.
+///
+/// `ends` is where the line's first and last characters were read. The detector
+/// takes a button's or a menu item's icon into the same box as its label, and
+/// ink beyond those two that stands apart from them is not in the text.
+fn ink_rect(img: &Bgra<'_>, b: &DetBox, estimate: [f32; 4], ends: (f32, f32)) -> [f32; 4] {
+    let win = b.expand(INK_MARGIN, img.width, img.height);
+    let (w, h) = (win.width as usize, win.height as usize);
+    let px = |x: usize, y: usize| -> [u8; 3] {
+        let i = ((win.top as usize + y) * img.width as usize + win.left as usize + x) * 4;
+        [img.data[i], img.data[i + 1], img.data[i + 2]]
+    };
+    let pixels = || (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+
+    // Binned to 16 levels a channel so noise and gradients still agree on one
+    // colour, then averaged within the winning bin.
+    let bin = |c: [u8; 3]| (c[0] as usize >> 4) << 8 | (c[1] as usize >> 4) << 4 | c[2] as usize >> 4;
+    let mut bins = vec![(0u32, [0u32; 3]); 1 << 12];
+    for (x, y) in pixels() {
+        let c = px(x, y);
+        let (n, sum) = &mut bins[bin(c)];
+        *n += 1;
+        for k in 0..3 {
+            sum[k] += c[k] as u32;
+        }
+    }
+    let Some(&(n, sum)) = bins.iter().max_by_key(|(n, _)| *n) else {
+        return estimate;
+    };
+    let bg = sum.map(|s| (s / n.max(1)) as u8);
+
+    let mut dist = vec![0u8; w * h];
+    let mut histogram = [0usize; 256];
+    for (x, y) in pixels() {
+        let c = px(x, y);
+        let d = (0..3)
+            .map(|k| c[k].abs_diff(bg[k]))
+            .max()
+            .unwrap_or(0);
+        dist[y * w + x] = d;
+        histogram[d as usize] += 1;
+    }
+    // The ink's own contrast: the strongest 2 % of what stands out, so a stray
+    // pixel cannot set the bar for the letters.
+    let standing: usize = histogram[INK_MIN_CONTRAST as usize..]
+        .iter()
+        .sum();
+    if standing == 0 {
+        return estimate;
+    }
+    let mut left_over = standing / 50;
+    let mut contrast = 255usize;
+    while histogram[contrast] <= left_over {
+        left_over -= histogram[contrast];
+        contrast -= 1;
+    }
+    let threshold = (contrast / 4).max(INK_MIN_CONTRAST as usize / 2) as u8;
+    let ink = |x: usize, y: usize| dist[y * w + x] > threshold;
+
+    // The inked rows of some columns. The box of a tightly set line can reach
+    // into its neighbours, so walk out from the estimate and stop at the first
+    // blank row.
+    let within = |v: f32, origin: u32, len: usize| ((v.round() - origin as f32).max(0.0) as usize).min(len);
+    let (est_top, est_bottom) = (within(estimate[1], win.top, h), within(estimate[3], win.top, h));
+    let rows = |columns: Range<usize>| -> Option<Range<usize>> {
+        let row = |y: usize| columns.clone().any(|x| ink(x, y));
+        let mut top = (est_top..est_bottom).find(|&y| row(y))?;
+        let mut bottom = (est_top..est_bottom)
+            .rev()
+            .find(|&y| row(y))?
+            + 1;
+        if top == est_top {
+            while top > 0 && row(top - 1) {
+                top -= 1;
+            }
+        }
+        if bottom == est_bottom {
+            while bottom < h && row(bottom) {
+                bottom += 1;
+            }
+        }
+        Some(top..bottom)
+    };
+    let Some(line) = rows(0..w) else {
+        return estimate;
+    };
+
+    // The line in pieces: runs of inked columns with no wide gap in them.
+    let gap = ((line.len() as f32 * PIECE_GAP).round() as usize).max(2);
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    for x in (0..w).filter(|&x| line.clone().any(|y| ink(x, y))) {
+        match pieces.last_mut() {
+            Some(p) if x - p.end < gap => p.end = x + 1,
+            _ => pieces.push(x..x + 1),
+        }
+    }
+    // The text runs from the piece nearest the first character to the one the
+    // last was read in. Readings lag their ink by up to a step, so a last
+    // character in a gap belongs to the piece before it.
+    let (from, to) = (ends.0 - win.left as f32, ends.1 - win.left as f32);
+    let distance = |p: &Range<usize>| {
+        (p.start as f32 - from)
+            .max(from - p.end as f32)
+            .max(0.0)
+    };
+    let Some(first) = pieces
+        .iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    else {
+        return estimate;
+    };
+    let last = pieces
+        .iter()
+        .rfind(|p| p.start as f32 <= to)
+        .unwrap_or(first);
+    let (left, right) = (first.start, last.end.max(first.end));
+    // Rows again, now without an icon taller than the text.
+    let Some(Range {
+        start: top,
+        end: bottom,
+    }) = rows(left..right)
+    else {
+        return estimate;
+    };
+
+    // Ink at the image's own edge is a letter the selection cut through, and
+    // the edge really is where it ends.
+    let (l, t) = (win.left as f32, win.top as f32);
+    let out = [
+        if left > 0 || win.left == 0 { l + left as f32 } else { estimate[0] },
+        if top > 0 || win.top == 0 { t + top as f32 } else { estimate[1] },
+        if right < w || win.left + win.width == img.width {
+            l + right as f32
+        } else {
+            estimate[2]
+        },
+        if bottom < h || win.top + win.height == img.height {
+            t + bottom as f32
+        } else {
+            estimate[3]
+        },
+    ];
+    if out[2] - out[0] < 1.0 || out[3] - out[1] < 1.0 {
+        return estimate;
+    }
+    out
 }
 
 /// A borrowed, tightly packed BGRA8 image.
@@ -912,11 +1091,21 @@ fn convex_hull(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
     lower
 }
 
+/// What the recognizer read in one crop.
+#[derive(Debug, Clone, PartialEq)]
+struct Reading {
+    text: String,
+    confidence: f32,
+    /// Where the first and last characters were read, in crop pixels from its
+    /// left edge: somewhere on each character, not its edge.
+    ends: (f32, f32),
+}
+
 /// Recognize every crop, batched in width-sorted chunks of [`REC_BATCH`]
 /// (see there). Returns `(text, mean confidence)` per crop, in the crops'
 /// own order; `None` where inference failed for that crop.
-fn recognize_crops(rec: &mut Recognizer, crops: &[RgbaImage]) -> Vec<Option<(String, f32)>> {
-    let mut results: Vec<Option<(String, f32)>> = vec![None; crops.len()];
+fn recognize_crops(rec: &mut Recognizer, crops: &[RgbaImage]) -> Vec<Option<Reading>> {
+    let mut results: Vec<Option<Reading>> = vec![None; crops.len()];
     if crops.is_empty() {
         return results;
     }
@@ -952,7 +1141,7 @@ fn recognize_crops(rec: &mut Recognizer, crops: &[RgbaImage]) -> Vec<Option<(Str
 /// right in normalized space (`v/127.5 - 1`, B,G,R channel order — PaddleOCR
 /// trains its recognizer on cv2 BGR input), then greedy CTC decoding of the
 /// `[N,T,C]` per-step softmax.
-fn infer_batch(rec: &mut Recognizer, crops: &[&RgbaImage]) -> anyhow::Result<Vec<(String, f32)>> {
+fn infer_batch(rec: &mut Recognizer, crops: &[&RgbaImage]) -> anyhow::Result<Vec<Reading>> {
     let h = REC_TARGET_HEIGHT as usize;
     let wmax = crops
         .iter()
@@ -997,21 +1186,30 @@ fn infer_batch(rec: &mut Recognizer, crops: &[&RgbaImage]) -> anyhow::Result<Vec
         rec.charset.len()
     );
     let (steps, classes) = (dims[1], dims[2]);
+    let step_px = wmax as f32 / steps.max(1) as f32;
     Ok((0..crops.len())
-        .map(|n| ctc_decode(&probs[n * steps * classes..(n + 1) * steps * classes], classes, &rec.charset))
+        .map(|n| {
+            ctc_decode(
+                &probs[n * steps * classes..(n + 1) * steps * classes],
+                classes,
+                &rec.charset,
+                step_px,
+            )
+        })
         .collect())
 }
 
 /// Greedy CTC decode of one sample's `[T,C]` softmax: per-step argmax, drop
 /// blanks (class 0) and repeats of the previous step's class, and average
 /// the kept steps' probabilities as the confidence (0.0 when nothing was
-/// kept).
-fn ctc_decode(probs: &[f32], classes: usize, charset: &[&str]) -> (String, f32) {
+/// kept). `step_px` is the crop width one step covers.
+fn ctc_decode(probs: &[f32], classes: usize, charset: &[&str], step_px: f32) -> Reading {
     let mut text = String::new();
     let mut conf_sum = 0f32;
     let mut kept = 0usize;
     let mut prev = 0usize;
-    for step in probs.chunks_exact(classes) {
+    let mut ends: Option<(f32, f32)> = None;
+    for (t, step) in probs.chunks_exact(classes).enumerate() {
         let (idx, &p) = step
             .iter()
             .enumerate()
@@ -1021,12 +1219,20 @@ fn ctc_decode(probs: &[f32], classes: usize, charset: &[&str]) -> (String, f32) 
                 text.push_str(s);
                 conf_sum += p;
                 kept += 1;
+                if *s != " " {
+                    let x = (t as f32 + 0.5) * step_px;
+                    ends = Some((ends.map_or(x, |e| e.0), x));
+                }
             }
         }
         prev = idx;
     }
     let confidence = if kept == 0 { 0.0 } else { conf_sum / kept as f32 };
-    (text, confidence)
+    Reading {
+        text,
+        confidence,
+        ends: ends.unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]
@@ -1208,6 +1414,73 @@ mod tests {
         assert!(predict_small_rec_ms(std::iter::once((100u32, 0u32))).is_finite());
     }
 
+    /// A 100x60 image of `bg` with `rects` of `[left, top, right, bottom]`
+    /// painted over it in `fg`, and its [`ink_rect`] for a 60x26 detection box
+    /// at (20, 17) with the usual estimate.
+    fn measured(bg: u8, fg: u8, rects: &[[usize; 4]]) -> [f32; 4] {
+        measured_with(bg, fg, rects, (35.0, 65.0))
+    }
+    fn measured_with(bg: u8, fg: u8, rects: &[[usize; 4]], ends: (f32, f32)) -> [f32; 4] {
+        let (w, h) = (100usize, 60usize);
+        let mut data = vec![bg; w * h * 4];
+        for &[l, t, r, b] in rects {
+            for y in t..b {
+                data[(y * w + l) * 4..(y * w + r) * 4].fill(fg);
+            }
+        }
+        let img = Bgra {
+            data: &data,
+            width: w as u32,
+            height: h as u32,
+        };
+        let b = DetBox {
+            left: 20,
+            top: 17,
+            width: 60,
+            height: 26,
+        };
+        ink_rect(&img, &b, ESTIMATE, ends)
+    }
+    const ESTIMATE: [f32; 4] = [24.0, 21.0, 76.0, 39.0];
+
+    /// Two "letters", one taller than the estimate and one starting outside
+    /// it, come back with their exact bounds, dark on light and light on dark.
+    #[test]
+    fn ink_rect_finds_the_exact_glyph_bounds() {
+        let letters = [[22, 24, 38, 36], [40, 19, 73, 41]];
+        for (bg, fg) in [(255, 0), (20, 230), (200, 160)] {
+            assert_eq!(measured(bg, fg, &letters), [22.0, 19.0, 73.0, 41.0], "{fg} on {bg}");
+        }
+    }
+
+    /// What is not this line's ink does not move its bounds: the line above
+    /// reaching into the box, a rule running through it, a flat image.
+    #[test]
+    fn ink_rect_ignores_neighbours_and_keeps_the_estimate_where_it_cannot_tell() {
+        let word = [30, 23, 70, 37];
+        assert_eq!(measured(255, 0, &[word, [30, 0, 70, 19]]), [30.0, 23.0, 70.0, 37.0]);
+        // A rule crossing the whole box leaves no end to find on either side.
+        let ruled = measured(255, 0, &[word, [0, 30, 100, 31]]);
+        assert_eq!(ruled, [ESTIMATE[0], 23.0, ESTIMATE[2], 37.0]);
+        assert_eq!(measured(255, 255, &[]), ESTIMATE);
+        assert_eq!(measured(255, 250, &[word]), ESTIMATE, "too faint to measure");
+    }
+
+    /// An icon beside its label is outside the text's bounds, on either side,
+    /// unless it was read as a character and so is in the text.
+    #[test]
+    fn ink_rect_leaves_out_an_icon_that_was_not_read() {
+        let (icon, label) = ([22, 19, 36, 41], [44, 24, 74, 36]);
+        let text = [44.0, 24.0, 74.0, 36.0];
+        assert_eq!(measured_with(255, 0, &[icon, label], (47.0, 72.0)), text);
+        assert_eq!(measured_with(255, 0, &[icon, label], (30.0, 72.0)), [22.0, 19.0, 74.0, 41.0]);
+
+        let (label, icon) = ([22, 24, 52, 36], [60, 19, 74, 41]);
+        let text = [22.0, 24.0, 52.0, 36.0];
+        assert_eq!(measured_with(255, 0, &[label, icon], (25.0, 50.0)), text);
+        assert_eq!(measured_with(255, 0, &[label, icon], (25.0, 57.0)), text, "last letter read late");
+    }
+
     /// The geometry helpers: an axis-aligned blob's minimum-area rect is the
     /// blob itself, and a rotated one comes back with the right size.
     #[test]
@@ -1255,13 +1528,14 @@ mod tests {
             step[cls] = p;
             probs.extend(step);
         }
-        let (text, conf) = ctc_decode(&probs, 4, &charset);
-        assert_eq!(text, "aab");
-        assert!((conf - (0.9 + 0.7 + 0.6) / 3.0).abs() < 1e-6, "{conf}");
+        let read = ctc_decode(&probs, 4, &charset, 8.0);
+        assert_eq!(read.text, "aab");
+        assert!((read.confidence - (0.9 + 0.7 + 0.6) / 3.0).abs() < 1e-6, "{}", read.confidence);
+        assert_eq!(read.ends, (4.0, 36.0), "the middles of steps 0 and 4");
 
-        let (text, conf) = ctc_decode(&[1.0, 0.0, 0.0, 0.0], 4, &charset);
-        assert_eq!(text, "");
-        assert_eq!(conf, 0.0);
+        let read = ctc_decode(&[1.0, 0.0, 0.0, 0.0], 4, &charset, 8.0);
+        assert_eq!(read.text, "");
+        assert_eq!(read.confidence, 0.0);
     }
 
     /// The charset layout the models were exported with: blank first, the
@@ -1335,12 +1609,16 @@ mod tests {
             let t = Instant::now();
             let results = recognize_crops(&mut rec, &crops);
             let elapsed = t.elapsed();
-            let kept: Vec<&(String, f32)> = results
+            let kept: Vec<&Reading> = results
                 .iter()
                 .flatten()
-                .filter(|(s, c)| !s.trim().is_empty() && *c >= MIN_CONFIDENCE)
+                .filter(|r| !r.text.trim().is_empty() && r.confidence >= MIN_CONFIDENCE)
                 .collect();
-            let mean_conf = kept.iter().map(|(_, c)| c).sum::<f32>() / kept.len().max(1) as f32;
+            let mean_conf = kept
+                .iter()
+                .map(|r| r.confidence)
+                .sum::<f32>()
+                / kept.len().max(1) as f32;
             eprintln!(
                 "rec {name}: {}/{} lines in {:?} ({:.1} ms/crop, {:.1} ms/kpx over {total_kpx:.0} kpx), mean conf {mean_conf:.3}",
                 kept.len(),
@@ -1350,8 +1628,8 @@ mod tests {
                 elapsed.as_secs_f32() * 1000.0 / total_kpx.max(1.0),
             );
             for &i in &widest {
-                if let Some((s, c)) = &results[i] {
-                    eprintln!("  [{i}] {c:.2} {s}");
+                if let Some(r) = &results[i] {
+                    eprintln!("  [{i}] {:.2} {}", r.confidence, r.text);
                 }
             }
             // The batching suspect: the same widest crops recognized
@@ -1359,8 +1637,8 @@ mod tests {
             // rows above, batch padding is degrading recognition.
             for &i in &widest {
                 if let Ok(mut r) = infer_batch(&mut rec, &[&crops[i]]) {
-                    let (s, c) = r.pop().unwrap();
-                    eprintln!("  solo[{i}] {c:.2} {s}");
+                    let r = r.pop().unwrap();
+                    eprintln!("  solo[{i}] {:.2} {}", r.confidence, r.text);
                 }
             }
             // Per-batch cost at two widths, for the cost-model constants.

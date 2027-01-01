@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::ocr::bubbles::Bubbles;
 use crate::ocr::OcrOutcome;
 use crate::selection::{dpi_at_point, hit_test, DragMode, Hittest};
 use crate::settings::TipsMode;
@@ -137,6 +138,9 @@ pub enum OcrState {
         region: ScreenRect,
         dpi_scale: f32,
         outcome: Arc<OcrOutcome>,
+        /// Where the user has dragged the lines' bubbles, and their stacking
+        /// order. Lives and dies with the result it arranges.
+        bubbles: Arc<Bubbles>,
     },
     /// BACK/Escape pressed. The text does NOT animate out — every bubble
     /// and crop vanishes on the first frame of this phase (see
@@ -176,6 +180,62 @@ impl OcrState {
     /// are Escape and waiting, and nothing clickable may suggest otherwise.
     pub fn hides_panel(&self) -> bool {
         matches!(self, OcrState::Scanning { .. })
+    }
+
+    /// Bring the bubbles up to date with the pointer: see [`Bubbles::track`].
+    pub fn track_bubbles(&mut self, cursor: ScreenPointF) {
+        if let OcrState::Lifted {
+            anchor,
+            region,
+            outcome,
+            bubbles,
+            ..
+        } = self
+        {
+            Bubbles::track(bubbles, &outcome.lines, region.to_f32(), anchor.elapsed().as_secs_f32(), cursor);
+        }
+    }
+
+    /// Raise and grab the bubble under the pointer, if there is one.
+    pub fn press_bubble(&mut self, cursor: ScreenPointF) -> bool {
+        match self {
+            OcrState::Lifted {
+                anchor,
+                region,
+                outcome,
+                bubbles,
+                ..
+            } => Bubbles::press(bubbles, &outcome.lines, region.to_f32(), anchor.elapsed().as_secs_f32(), cursor),
+            _ => false,
+        }
+    }
+
+    /// Let go of a dragged bubble. `false` when none was held.
+    pub fn release_bubble(&mut self) -> bool {
+        match self {
+            OcrState::Lifted {
+                bubbles,
+                ..
+            } => Bubbles::release(bubbles),
+            _ => false,
+        }
+    }
+
+    /// The pointer a bubble asks for: an open hand over one, a closed hand
+    /// while one is held.
+    pub fn bubble_cursor(&self) -> Option<CursorIcon> {
+        let OcrState::Lifted {
+            bubbles,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if bubbles.dragging() {
+            Some(CursorIcon::Grabbing)
+        } else {
+            bubbles.hovered().map(|_| CursorIcon::Grab)
+        }
     }
 }
 
@@ -620,6 +680,7 @@ mod tests {
             region: ScreenRect::from_xy_size(1, 1, 10, 10),
             dpi_scale: 1.0,
             outcome: dummy_outcome(),
+            bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
         };
         input.ocr_notice = Some(OcrNotice {
             anchor: Instant::now(),
@@ -668,6 +729,7 @@ mod tests {
             region,
             dpi_scale: 1.0,
             outcome: dummy_outcome(),
+            bubbles: Arc::new(crate::ocr::bubbles::Bubbles::new(Vec::new())),
         };
         assert!(lifted.active());
         assert!(lifted.shows_ocr_panel());

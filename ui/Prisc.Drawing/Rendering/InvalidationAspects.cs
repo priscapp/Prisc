@@ -23,8 +23,8 @@ namespace Prisc.Drawing.Rendering
         /// <summary>Cached FormattedText (font shaping + measurement).</summary>
         Text = 1 << 3,
 
-        /// <summary>GraphicImage's decoded-source/obscure-overlay caches (owned and cleared by
-        /// GraphicImage itself — the sidecar has no slots for these).</summary>
+        /// <summary>GraphicImage's decoded source and composed effects (owned by GraphicImage itself —
+        /// the sidecar has no slots for these).</summary>
         ImageCache = 1 << 4,
 
         All = Bounds | Geometry | Text | ImageCache,

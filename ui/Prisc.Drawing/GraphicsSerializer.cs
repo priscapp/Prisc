@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Prisc.Drawing.History;
 
@@ -55,6 +56,7 @@ namespace Prisc.Drawing
         {
             var resolver = new DefaultJsonTypeInfoResolver();
             resolver.Modifiers.Add(ConfigureGraphicTypes);
+            resolver.Modifiers.Add(ConfigureEffectTypes);
 
             var options = new JsonSerializerOptions
             {
@@ -67,6 +69,7 @@ namespace Prisc.Drawing
             options.Converters.Add(new SizeJsonConverter());
             options.Converters.Add(new RectJsonConverter());
             options.Converters.Add(new PixelRectJsonConverter());
+            options.Converters.Add(new ImageEffectArrayConverter());
             options.Converters.Add(new TolerantGraphicArrayConverter());
             return options;
         }
@@ -110,6 +113,23 @@ namespace Prisc.Drawing
 
             if (!info.Type.IsAbstract)
                 info.CreateObject = map.CreateObject;
+
+            info.OnDeserialized = g => ((GraphicBase)g).OnDeserialized();
+        }
+
+        // image effects are plain records: their settable properties, in camel case
+        private static void ConfigureEffectTypes(JsonTypeInfo info)
+        {
+            if (info.Kind != JsonTypeInfoKind.Object || !typeof(ImageEffect).IsAssignableFrom(info.Type))
+                return;
+
+            for (int i = info.Properties.Count - 1; i >= 0; i--)
+            {
+                if (info.Properties[i].Set == null)
+                    info.Properties.RemoveAt(i);
+                else
+                    info.Properties[i].Name = JsonNamingPolicy.CamelCase.ConvertName(info.Properties[i].Name);
+            }
         }
 
         /// <summary>

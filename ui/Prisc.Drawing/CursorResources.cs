@@ -17,14 +17,12 @@ namespace Prisc.Drawing
     //   data offset at 12. Each frame's image data is a PNG; the selected frame is decoded into an
     //   Avalonia Bitmap and paired with that frame's hotspot.
     // Frame selection (see GetDesiredFrameSize):
-    //   - Windows: the frame whose size best matches 32 * RenderScaling — Win32 HCURSORs are sized
-    //     in physical pixels, so the high-res frame displays at 32 logical px and stays sharp.
-    //   - macOS: always the 32px frame. Avalonia's macOS backend re-encodes the bitmap to PNG via
-    //     Skia (which writes no pHYs/DPI metadata) and builds the NSCursor with
-    //     [NSImage initWithData:], so the image is treated as 72 DPI and an N px frame displays at
-    //     N *logical* px regardless of the bitmap's DPI. Picking 32 * RenderScaling there made the
-    //     cursors render double size on Retina; per the MIGRATION.md §6 pre-decided fallback we use
-    //     the 32px frame and let the OS scale it (slight blur accepted).
+    //   the frame whose size best matches 32 * RenderScaling, so that it has a pixel for each one on
+    //   the screen and stays sharp. How it comes to be 32 logical px across differs:
+    //   - Windows: HCURSORs are sized in physical pixels.
+    //   - macOS: NSImage sizes an image by its DPI, 72 when the PNG does not say. Avalonia re-encodes
+    //     a cursor's bitmap without it, which would show the 64px frame at twice the size, so there
+    //     the frame goes through MacCursorBitmap.
     // Cursors are cached keyed on (file, scaling bucket) and the cache is flushed when any attached
     // TopLevel raises ScalingChanged.
     public partial class CursorResources : EmbeddedResource
@@ -139,22 +137,10 @@ namespace Prisc.Drawing
         }
 
         /// <summary>
-        /// The frame size (in pixels) that <see cref="GetCursor"/> selects for the given render scaling.
-        /// macOS always uses the 32px frame: Avalonia's macOS cursor backend ignores bitmap DPI (the
-        /// bitmap is re-encoded to PNG without DPI metadata and NSImage assumes 72 DPI), so an N px
-        /// frame displays at N logical px — a 64px frame would render double size on Retina.
-        /// Windows HCURSORs are sized in physical pixels, so the best frame for 32 logical px is
-        /// 32 * scaling.
+        /// The frame size (in pixels) that <see cref="GetCursor"/> selects for the given render
+        /// scaling: the one that covers 32 logical px pixel for pixel.
         /// </summary>
-        internal static int GetDesiredFrameSize(double scaling)
-        {
-            return GetDesiredFrameSize(scaling, OperatingSystem.IsMacOS());
-        }
-
-        internal static int GetDesiredFrameSize(double scaling, bool isMacOS)
-        {
-            return isMacOS ? BASE_CURSOR_SIZE : (int)Math.Round(BASE_CURSOR_SIZE * scaling);
-        }
+        internal static int GetDesiredFrameSize(double scaling) => (int)Math.Round(BASE_CURSOR_SIZE * scaling);
 
         /// <summary>
         /// Diagnostics/test hook: parses the embedded .cur and reports the frame GetCursor would pick
@@ -170,9 +156,8 @@ namespace Prisc.Drawing
             if (size == 0)
                 size = 256;
 
-            // macOS displays the frame at its pixel size (72 DPI assumption, see GetDesiredFrameSize);
-            // Windows displays it at pixel size / scaling.
-            var logical = OperatingSystem.IsMacOS() ? size : size / scaling;
+            // MacCursorBitmap makes any frame 32 points; Windows displays it at pixel size / scaling.
+            var logical = OperatingSystem.IsMacOS() ? BASE_CURSOR_SIZE : size / scaling;
             return (size, logical, ReadUInt16(data, chosen + 4), ReadUInt16(data, chosen + 6));
         }
 
@@ -242,6 +227,15 @@ namespace Prisc.Drawing
 
             if (byteCount <= 0 || byteOffset <= 0 || (long)byteOffset + byteCount > data.Length)
                 throw new InvalidDataException($"Cursor resource \"{fileName}\" has an invalid frame entry.");
+
+            if (OperatingSystem.IsMacOS())
+            {
+                // the hotspot is in points there, which the 32px frame has it in
+                var basis = SelectFrameEntry(data, fileName, BASE_CURSOR_SIZE);
+                int size = data[chosen] == 0 ? 256 : data[chosen];
+                var frame = new MacCursorBitmap(data.AsSpan(byteOffset, byteCount), size / (double)BASE_CURSOR_SIZE);
+                return new Cursor(frame, new PixelPoint(ReadUInt16(data, basis + 4), ReadUInt16(data, basis + 6)));
+            }
 
             Bitmap bitmap;
             using (var png = new MemoryStream(data, byteOffset, byteCount, false))

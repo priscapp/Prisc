@@ -545,6 +545,10 @@ namespace Prisc.UI.Config
                         return s.Get(StyleValue.DashStyle).ToString()!.ToLowerInvariant();
                     case Skill.ObscureMode:
                         return s.Get(StyleValue.ObscureMode).ToString()!.ToLowerInvariant();
+                    case Skill.Tolerance:
+                        return $"{s.Get(StyleValue.Tolerance):0}% tolerance";
+                    case Skill.Contiguous:
+                        return s.Get(StyleValue.Contiguous) is true ? "contiguous" : "whole image";
                     default:
                         return field.Label;
                 }

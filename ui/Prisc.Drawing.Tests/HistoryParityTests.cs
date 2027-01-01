@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Xunit;
 
@@ -276,6 +277,39 @@ namespace Prisc.Drawing.Tests
             }
         }
 
+        private static void MutateEffects(GraphicImage img, Random rng)
+        {
+            var effects = img.Effects;
+            var one = effects.Count == 0 ? null : effects[rng.Next(effects.Count)];
+            switch (one == null ? 0 : rng.Next(5))
+            {
+                case 0:
+                    // the mask is never read here, it is only a path
+                    img.AddEffect(new FillEffect
+                    {
+                        Color = Palette[rng.Next(Palette.Length)],
+                        MaskFile = "fill-" + rng.Next(1000) + ".png",
+                        Region = new PixelRect(rng.Next(50), rng.Next(50), rng.Next(1, 50), rng.Next(1, 50)),
+                        Over = rng.Next(2) == 0 ? new[] { "a", "b" } : Array.Empty<string>(),
+                    });
+                    break;
+                case 1:
+                    img.RemoveEffect(one.Id);
+                    break;
+                case 2:
+                    img.MoveEffect(one.Id, rng.Next(effects.Count));
+                    break;
+                case 3:
+                    one.SetVisible(img, one.Hidden);
+                    break;
+                default:
+                    img.ReplaceEffect(one is FillEffect fill
+                                          ? fill with { Color = Palette[rng.Next(Palette.Length)] }
+                                          : (ObscureEffect)one with { P0 = RandPoint(rng), BlurRadius = rng.Next(1, 20) });
+                    break;
+            }
+        }
+
         private static void Mutate(DrawingCanvas canvas, Random rng, bool allowAngle)
         {
             var list = canvas.GraphicsList;
@@ -347,6 +381,12 @@ namespace Prisc.Drawing.Tests
             {
                 if (g is GraphicImage img)
                 {
+                    if (rng.Next(2) == 0)
+                    {
+                        MutateEffects(img, rng);
+                        return;
+                    }
+
                     var shapes = img.ObscuredShapes ?? Array.Empty<GraphicImage.ObscuredShape>();
                     if (shapes.Length == 0 || rng.Next(2) == 0)
                     {

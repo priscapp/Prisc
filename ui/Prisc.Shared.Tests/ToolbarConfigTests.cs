@@ -89,6 +89,26 @@ namespace Prisc.Shared.Tests
         }
 
         [Fact]
+        public void BucketFill_SitsRightAfterObscure()
+        {
+            var order = ToolbarConfig.DefaultOrder.ToList();
+            Assert.Equal(order.IndexOf(ToolType.Pixelate) + 1, order.IndexOf(ToolType.BucketFill));
+        }
+
+        [Theory]
+        [InlineData("Pixelate,Pointer,Text", "Pixelate,BucketFill,Pointer,Text")] // saved before the tool existed
+        [InlineData("BucketFill,Pointer,Pixelate", "BucketFill,Pointer,Pixelate")] // moved by the user: stays there
+        public void ResolveToolbarOrder_PutsANewBucketFillBesideObscure_WhereverThatIs(string saved, string expectedStart)
+        {
+            var editor = new SettingsEditor { ToolbarOrder = saved.Split(',').ToList() };
+            var resolved = ToolbarConfig.ResolveToolbarOrder(editor).ToList();
+
+            var expected = expectedStart.Split(',').Select(System.Enum.Parse<ToolType>).ToList();
+            Assert.Equal(expected, resolved.Take(expected.Count));
+            Assert.Equal(ToolbarConfig.DefaultOrder.OrderBy(t => t), resolved.OrderBy(t => t));
+        }
+
+        [Fact]
         public void ResolveHiddenTools_NullList_ReturnsEmpty()
         {
             var editor = new SettingsEditor { HiddenTools = null };

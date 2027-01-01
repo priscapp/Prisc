@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Rendering;
 
 namespace Prisc.Drawing.Graphics
@@ -41,7 +42,6 @@ namespace Prisc.Drawing.Graphics
             get => _bitmapFilePath;
             set
             {
-                _imageObscured = null;
                 _imageSource = null;
                 Set(ref _bitmapFilePath, value);
             }
@@ -52,32 +52,21 @@ namespace Prisc.Drawing.Graphics
             get => _cursorFilePath;
             set
             {
-                _imageObscured = null;
-                _imageSource = null;
                 Set(ref _cursorFilePath, value);
+                SetEffects(WithCursor(_effects));
             }
         }
 
         public PixelRect CursorPosition
         {
             get => _cursorPosition;
-            set
-            {
-                _imageObscured = null;
-                _imageSource = null;
-                Set(ref _cursorPosition, value);
-            }
+            set => Set(ref _cursorPosition, value);
         }
 
         public bool CursorVisible
         {
             get => _cursorVisible;
-            set
-            {
-                _imageObscured = null;
-                _imageSource = null;
-                Set(ref _cursorVisible, value);
-            }
+            set => Set(ref _cursorVisible, value);
         }
 
         public override bool IsSelected
@@ -86,7 +75,9 @@ namespace Prisc.Drawing.Graphics
             set
             {
                 base.IsSelected = value;
-                if (!value) EndCrop();
+                if (value) return;
+                EndCrop();
+                SelectedEffectId = null;
             }
         }
 
@@ -139,13 +130,52 @@ namespace Prisc.Drawing.Graphics
             set => Set(ref _originalSize, value);
         }
 
+        /// <summary>The effects applied to this image's pixels, bottom to top.</summary>
+        public IReadOnlyList<ImageEffect> Effects => _effects;
+
+        /// <summary>The effect selected within this image, or null. While there is one the image
+        /// stays selected but shows no handles of its own.</summary>
+        public ImageEffect SelectedEffect => FindEffect(_selectedEffectId);
+
+        internal string SelectedEffectId
+        {
+            get => SelectedEffect == null ? null : _selectedEffectId;
+            set
+            {
+                if (value == null) _compositor.DropBelow();
+                Set(ref _selectedEffectId, value, nameof(SelectedEffect));
+            }
+        }
+
+        /// <summary>For the undo engine, which raises (or not) by itself.</summary>
+        internal void ResetEffectSelection()
+        {
+            _compositor.DropBelow();
+            _selectedEffectId = null;
+        }
+
+        internal override bool ShowsHandles => base.ShowsHandles && SelectedEffect == null;
+
+        /// <summary>The obscured areas alone, in the form saved for older versions (see
+        /// <see cref="BuildLegacyShapes"/>). Setting it replaces them, keeping the other effects and
+        /// everyone's place in the order.</summary>
         public ObscuredShape[] ObscuredShapes
         {
             get => _obscuredShapes;
             set
             {
-                _imageObscured = null;
-                Set(ref _obscuredShapes, value);
+                var shapes = new Queue<ObscuredShape>(value ?? Array.Empty<ObscuredShape>());
+                var effects = new List<ImageEffect>();
+                foreach (var effect in _effects)
+                {
+                    if (effect is not ObscureEffect obscure)
+                        effects.Add(effect);
+                    else if (shapes.TryDequeue(out var shape))
+                        effects.Add(obscure.WithShape(shape));
+                }
+
+                effects.AddRange(shapes.Select(ObscureEffect.FromShape));
+                SetEffects(effects.ToArray());
             }
         }
 
@@ -163,7 +193,9 @@ namespace Prisc.Drawing.Graphics
         private int _scaleY = 1;
         private PixelRect _crop;
         private Size _originalSize;
-        private ObscuredShape[] _obscuredShapes = new ObscuredShape[0];
+        private ObscuredShape[] _obscuredShapes = new ObscuredShape[0]; // derived from _effects
+        private ImageEffect[] _effects; // never changed in place; null only while deserializing
+
         /// <summary>The decoded source bitmap (exposed for tests of the shared decode cache).</summary>
         internal Bitmap ImageSource
         {
@@ -176,7 +208,8 @@ namespace Prisc.Drawing.Graphics
 
         // not persisted by GraphicsSerializer
         [Transient] private Bitmap _imageSource;
-        [Transient] private Bitmap _imageObscured;
+        [Transient] private readonly EffectCompositor _compositor = new EffectCompositor();
+        [Transient] private string _selectedEffectId;
         [Transient] private Rect _editingAnchor;
         // geometry on entering crop mode, put back when the crop is cancelled (see EndCrop)
         [Transient] private (double Left, double Top, double Right, double Bottom, Point Center) _editingRestore;
@@ -209,13 +242,12 @@ namespace Prisc.Drawing.Graphics
             _crop = crop;
             _scaleX = flipX;
             _scaleY = flipY;
+            _effects = WithCursor(Array.Empty<ImageEffect>());
         }
 
-        // PORT NOTE (aspect map entry): images have no shadow. Fields that change the decoded
-        // composite invalidate ImageCache (the setters already null _imageSource/_imageObscured —
-        // kept verbatim; this entry drives the funnel and the OnFieldsRestored path); obscuredShapes
-        // affects only the overlay; crop/flip change the displayed pixels but not the artwork bounds
-        // rectangle, so they map to Bounds (conservative recompute) only.
+        // PORT NOTE (aspect map entry): images have no shadow. The bitmap and cursor paths change the
+        // pixels, and effects change them within the same bounds; crop/flip change the displayed pixels
+        // but not the artwork bounds rectangle, so they map to Bounds (conservative recompute) only.
         internal override void DeclarePropertyEffects(Dictionary<string, InvalidationAspects> map)
         {
             base.DeclarePropertyEffects(map);
@@ -224,27 +256,21 @@ namespace Prisc.Drawing.Graphics
             map[nameof(CursorFilePath)] = sourceAspects;
             map[nameof(CursorPosition)] = sourceAspects;
             map[nameof(CursorVisible)] = sourceAspects;
-            map[nameof(ObscuredShapes)] = InvalidationAspects.ImageCache;
+            map[nameof(Effects)] = InvalidationAspects.ImageCache;
+            map[nameof(SelectedEffect)] = InvalidationAspects.None;
             map[nameof(Crop)] = InvalidationAspects.Bounds;
             map[nameof(FlipX)] = InvalidationAspects.Bounds;
             map[nameof(FlipY)] = InvalidationAspects.Bounds;
         }
 
         // The history engine writes restored values straight into fields (no setter side-effects
-        // fire), so re-null the decoded caches here — but only the ones whose inputs actually
-        // changed, so undoing a non-image edit (e.g. a resize) does not force a PNG re-decode. The
-        // JSON names mirror the setter side-effects: bitmap/cursor fields drop both source and
-        // overlay; obscuredShapes drops only the overlay.
+        // fire), so re-null the decoded source here, but only when the file it came from changed, so
+        // undoing a resize does not force a PNG re-decode. The compositor compares what it was built
+        // from on every draw, so it needs no telling.
         internal override void OnFieldsRestored(IReadOnlyCollection<string> changedJsonNames)
         {
-            bool sourceAffected = changedJsonNames.Contains("bitmapFilePath")
-                                  || changedJsonNames.Contains("cursorFilePath")
-                                  || changedJsonNames.Contains("cursorPosition")
-                                  || changedJsonNames.Contains("cursorVisible");
-            bool obscureAffected = sourceAffected || changedJsonNames.Contains("obscuredShapes");
-
-            if (sourceAffected) _imageSource = null;
-            if (obscureAffected) _imageObscured = null;
+            if (changedJsonNames.Contains("bitmapFilePath"))
+                _imageSource = null;
 
             base.OnFieldsRestored(changedJsonNames); // nuke the derived bounds/geometry sidecar
         }
@@ -255,7 +281,7 @@ namespace Prisc.Drawing.Graphics
         internal override void TrimTransientCaches()
         {
             _imageSource = null;
-            _imageObscured = null;
+            _compositor.Clear();
             base.TrimTransientCaches();
         }
 
@@ -265,14 +291,15 @@ namespace Prisc.Drawing.Graphics
 
             if (Editing)
             {
+                var whole = new Rect(_imageSource.Size);
                 DrawTransformed(
                     ctx,
                     c =>
                     {
                         using (c.PushOpacity(0.5))
-                            c.DrawImage(_imageSource, _editingAnchor);
+                            DrawImagePixels(c, whole, _editingAnchor);
                         using (c.PushClip(UnrotatedBounds))
-                            c.DrawImage(_imageSource, _editingAnchor);
+                            DrawImagePixels(c, whole, _editingAnchor);
                     },
                     c => DrawTrackers(c, uiscale));
             }
@@ -322,12 +349,17 @@ namespace Prisc.Drawing.Graphics
 
         private void DrawImagePixels(DrawingContext ctx, Rect src, Rect r)
         {
-            ctx.DrawImage(_imageSource, src, r);
-            if (_imageObscured != null || UpdateObscureCache())
-            {
-                ctx.DrawImage(_imageObscured, src, r);
-            }
+            var pixels = GetComposite();
+            if (pixels != null)
+                ctx.DrawImage(pixels, src, r);
+            else
+                ctx.DrawRectangle(Brushes.Black, null, r);
         }
+
+        /// <summary>The image with its effects applied, or null when that failed and drawing the
+        /// image without them would expose an obscured area.</summary>
+        internal Bitmap GetComposite() =>
+            _compositor.Get(this, ImageSource, _effects, Array.FindIndex(_effects, e => e.Id == _selectedEffectId));
 
         // Transform-scoping rule (§2.1): order rotate → flip → temp-mirror; body runs inside all three,
         // trackers run inside the rotation scope only. All pushes are using-scoped (decision #27).
@@ -464,6 +496,17 @@ namespace Prisc.Drawing.Graphics
             }
         }
 
+        /// <summary>A double-click: finishes an open crop, or picks the effect under the pointer.
+        /// On bare image it does nothing.</summary>
+        internal override void Activate(DrawingCanvas canvas, Point point)
+        {
+            if (Editing)
+                EndCrop();
+            else if (canvas.Tool == ToolType.Pointer && HitTestEffect(point) is { } effect)
+                canvas.SelectEffect(this, effect.Id);
+        }
+
+        /// <summary>The crop button: enters crop mode, or finishes it.</summary>
         internal override void Activate(DrawingCanvas canvas)
         {
             if (Editing)
@@ -472,6 +515,7 @@ namespace Prisc.Drawing.Graphics
                 return;
             }
 
+            SelectedEffectId = null;
             _editingAnchor = GetExtendedImageRect();
             _editingRestore = (Left, Top, Right, Bottom, CenterOfRotation);
             _editingCanvas = canvas;
@@ -544,14 +588,300 @@ namespace Prisc.Drawing.Graphics
             base.Normalize();
         }
 
-        internal void AddObscuredArea(Rect rect, double blurRadius, ObscureMode mode = ObscureMode.Mosaic)
+        // ====================================================================
+        // Effects
+        // ====================================================================
+
+        internal ImageEffect FindEffect(string id) => id == null ? null : Array.Find(_effects, e => e.Id == id);
+
+        // every change to the list goes through here
+        private void SetEffects(ImageEffect[] effects)
         {
-            var pts = new Point[] { rect.TopLeft, rect.TopRight, rect.BottomRight, rect.BottomLeft }.Select(UnapplyRotation).ToArray();
-            if (!pts.Any(p => UnrotatedBounds.Contains(p)))
+            if (ReferenceEquals(effects, _effects))
                 return;
 
+            _effects = effects;
+            _obscuredShapes = BuildLegacyShapes(effects);
+            if (SelectedEffect == null)
+                SelectedEffectId = null;
+            OnPropertyChanged(nameof(Effects));
+        }
+
+        /// <summary>
+        /// The obscured areas in the shape versions before effects existed read and write. Such a
+        /// version ignores the effect list, and this field alone decides what it hides.
+        ///
+        /// Hidden obscures are included. Those versions have no way to hide one, so the choice is
+        /// between showing an area the user has marked as private and obscuring one they switched
+        /// off, and only the first can do harm. If such a version saves the session, the obscure
+        /// comes back visible.
+        /// </summary>
+        private static ObscuredShape[] BuildLegacyShapes(ImageEffect[] effects) =>
+            effects.OfType<ObscureEffect>().Select(o => o.ToShape()).ToArray();
+
+        // an image with a cursor file has one cursor effect, at the bottom unless it was moved. Goes
+        // by the path rather than the file so that a saved list always loads back the same.
+        private ImageEffect[] WithCursor(ImageEffect[] effects)
+        {
+            var has = Array.Exists(effects, e => e is CursorEffect);
+            if (String.IsNullOrEmpty(_cursorFilePath))
+                return has ? Array.FindAll(effects, e => e is not CursorEffect) : effects;
+            return has ? effects : effects.Prepend(new CursorEffect()).ToArray();
+        }
+
+        // Sessions from before effects have only the obscured shapes. The ids made up here have to
+        // be the same on every load: the undo history is accepted only if replaying it gives exactly
+        // the document that was loaded.
+        internal override void OnDeserialized()
+        {
+            var shapes = _obscuredShapes ?? Array.Empty<ObscuredShape>();
+            var effects = new List<ImageEffect>(_effects ?? Array.Empty<ImageEffect>());
+
+            // a list that could not be read completely may have lost an obscure; the legacy field
+            // still knows about it. One it does not account for leaves the image blacked out.
+            if (_effects == null || effects.Any(e => e is UnknownEffect))
+            {
+                var known = effects.OfType<ObscureEffect>().Select(o => o.ToShape()).ToArray();
+                for (int i = 0; i < shapes.Length; i++)
+                    if (!known.Contains(shapes[i]))
+                        effects.Add(ObscureEffect.FromShape(shapes[i]) with { Id = "legacy-" + (i + 1) });
+
+                // by count, so that two obscures over the same area still count as two
+                var unclaimed = shapes.ToList();
+                foreach (var shape in known)
+                    unclaimed.Remove(shape);
+                for (int i = 0, left = unclaimed.Count; i < effects.Count && left > 0; i++)
+                {
+                    if (effects[i] is UnknownEffect { FailsClosed: true } lost)
+                    {
+                        effects[i] = lost with { Recovered = true };
+                        left--;
+                    }
+                }
+            }
+
+            _effects = WithCursor(WithUniqueIds(effects));
+            _obscuredShapes = BuildLegacyShapes(_effects);
+        }
+
+        private static ImageEffect[] WithUniqueIds(List<ImageEffect> effects)
+        {
+            // "item.N" is how the undo diff names an element that has no id
+            var used = new HashSet<string>(StringComparer.Ordinal) { CursorEffect.CursorId };
+            var result = new List<ImageEffect>(effects.Count);
+            foreach (var effect in effects)
+            {
+                if (effect is CursorEffect)
+                {
+                    if (!result.Exists(e => e is CursorEffect))
+                        result.Add(effect.Id == CursorEffect.CursorId ? effect : effect with { Id = CursorEffect.CursorId });
+                    continue;
+                }
+
+                var id = String.IsNullOrEmpty(effect.Id) || effect.Id.StartsWith("item.", StringComparison.Ordinal) ? "effect" : effect.Id;
+                var unique = id;
+                for (int n = 2; !used.Add(unique); n++)
+                    unique = id + "-" + n;
+                result.Add(unique == effect.Id ? effect : effect with { Id = unique });
+            }
+
+            return result.ToArray();
+        }
+
+        /// <summary>Adds an effect on top of the others.</summary>
+        internal void AddEffect(ImageEffect effect) => SetEffects(_effects.Append(effect).ToArray());
+
+        /// <summary>Puts an edited effect in the place of the one with its id.</summary>
+        internal void ReplaceEffect(ImageEffect effect)
+        {
+            var index = Array.FindIndex(_effects, e => e.Id == effect.Id);
+            if (index < 0 || _effects[index].Equals(effect))
+                return;
+
+            var effects = (ImageEffect[])_effects.Clone();
+            effects[index] = effect;
+            SetEffects(effects);
+        }
+
+        internal void RemoveEffect(string id)
+        {
+            if (FindEffect(id) != null)
+                SetEffects(Array.FindAll(_effects, e => e.Id != id));
+        }
+
+        /// <summary>Moves an effect so that it ends up at <paramref name="index"/>, counted from the
+        /// bottom.</summary>
+        internal void MoveEffect(string id, int index)
+        {
+            var effects = _effects.ToList();
+            var from = effects.FindIndex(e => e.Id == id);
+            index = Math.Clamp(index, 0, effects.Count - 1);
+            if (from < 0 || from == index)
+                return;
+
+            var effect = effects[from];
+            effects.RemoveAt(from);
+            effects.Insert(index, effect);
+            SetEffects(effects.ToArray());
+        }
+
+        /// <summary>The part of the bitmap that the crop shows.</summary>
+        private PixelRect VisiblePixels
+        {
+            get
+            {
+                var whole = new PixelRect(0, 0, BitmapPixelWidth, BitmapPixelHeight);
+                return Crop.IsEmptyRect() ? whole : EffectSurface.Intersect(Crop, whole);
+            }
+        }
+
+        /// <summary>Moves an effect to where <paramref name="start"/> is, shifted by an offset in
+        /// image pixels. Its center stays on the visible part of the image, so that it cannot be
+        /// dragged to where only the layers panel could reach it. One that is already outside (the
+        /// area was drawn from there, or cropped away) stays put, and can only be moved closer.</summary>
+        internal void MoveQuadEffect(string id, EffectQuad start, Vector offset)
+        {
+            if (FindEffect(id) is not IQuadEffect effect)
+                return;
+
+            var center = start.At(0.5, 0.5);
+            var visible = VisiblePixels.ToRect();
+            var dx = Math.Clamp(center.X + offset.X, Math.Min(visible.X, center.X), Math.Max(visible.Right, center.X)) - center.X;
+            var dy = Math.Clamp(center.Y + offset.Y, Math.Min(visible.Y, center.Y), Math.Max(visible.Bottom, center.Y)) - center.Y;
+            ReplaceEffect(effect.WithQuad(start.Offset(dx, dy)));
+        }
+
+        /// <summary>Resizes an effect by dragging a handle of <paramref name="start"/>, the quad it had
+        /// when the drag began. Ignored while that would leave none of it on the visible part of
+        /// the image.</summary>
+        internal void ResizeQuadEffect(string id, EffectQuad start, int handle, Point imagePoint, bool lockAspect)
+        {
+            if (FindEffect(id) is not IQuadEffect effect)
+                return;
+
+            var visible = VisiblePixels.ToRect();
+            var quad = start.Resize(handle, imagePoint, lockAspect);
+            if (EffectQuad.PolygonsIntersect(quad.ToPoints(), new[] { visible.TopLeft, visible.TopRight, visible.BottomRight, visible.BottomLeft }))
+                ReplaceEffect(effect.WithQuad(quad));
+        }
+
+        /// <summary>The topmost visible effect at a point on the canvas, or null.</summary>
+        internal ImageEffect HitTestEffect(Point canvasPoint)
+        {
+            if (!Contains(canvasPoint))
+                return null;
+
+            var p = CanvasToImage(canvasPoint);
+            return Array.FindLast(_effects, e => e is IRegionEffect region && e.IsVisible(this) && region.HitTest(this, p));
+        }
+
+        /// <summary>The outline of an effect in canvas space, or null if it has none. Loops may
+        /// reach outside the part of the image that the crop shows.</summary>
+        internal Geometry GetEffectOutline(ImageEffect effect)
+        {
+            var loops = (effect as IRegionEffect)?.GetOutline(this);
+            if (loops == null || loops.Count == 0)
+                return null;
+
+            var toCanvas = ImageToCanvasMatrix;
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                foreach (var loop in loops)
+                {
+                    ctx.BeginFigure(loop[0].Transform(toCanvas), true);
+                    for (int i = 1; i < loop.Length; i++)
+                        ctx.LineTo(loop[i].Transform(toCanvas));
+                    ctx.EndFigure(true);
+                }
+            }
+
+            return geo;
+        }
+
+        /// <summary>Obscures the part of the image under a canvas rectangle. Returns the new effect,
+        /// or null when the rectangle is empty or does not touch the image.</summary>
+        internal ObscureEffect AddObscuredArea(Rect rect, double blurRadius, ObscureMode mode = ObscureMode.Mosaic)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return null;
+
+            var pts = new Point[] { rect.TopLeft, rect.TopRight, rect.BottomRight, rect.BottomLeft }.Select(UnapplyRotation).ToArray();
+            var bounds = UnrotatedBounds;
+            if (!EffectQuad.PolygonsIntersect(pts, new Point[] { bounds.TopLeft, bounds.TopRight, bounds.BottomRight, bounds.BottomLeft }))
+                return null;
+
             pts = pts.Select(TranslateUnrotatedPointToImageSpace).ToArray();
-            ObscuredShapes = ObscuredShapes.Append(new ObscuredShape(pts[0], pts[1], pts[2], pts[3], blurRadius, mode)).ToArray();
+            var obscure = ObscureEffect.FromShape(new ObscuredShape(pts[0], pts[1], pts[2], pts[3], blurRadius, mode));
+            AddEffect(obscure);
+            return obscure;
+        }
+
+        /// <summary>
+        /// Fills the area around a point on the canvas, going by the colors the user sees there, and
+        /// adds the fill on top of the other effects. <paramref name="tolerance"/> is in percent.
+        /// Returns null when the point is not on the image; throws when the mask cannot be saved,
+        /// with no effect added.
+        /// </summary>
+        internal FillEffect AddFill(Point canvasPoint, Color color, double tolerance, bool contiguous)
+        {
+            if (!Contains(canvasPoint) || GetComposite() is not { } composite)
+                return null;
+
+            var size = composite.PixelSize;
+            var p = CanvasToImage(canvasPoint);
+            var visible = VisiblePixels;
+            if (visible.Width == 0)
+                return null;
+
+            // a click on the right or bottom edge itself is past the last pixel
+            var x = (int)Math.Clamp(Math.Floor(p.X), visible.X, visible.Right - 1);
+            var y = (int)Math.Clamp(Math.Floor(p.Y), visible.Y, visible.Bottom - 1);
+
+            var pixels = EffectCompositor.ReadPixels(composite, new PixelRect(size));
+            var mask = FloodFill.Compute(pixels, size.Width, size.Height, visible, x, y, tolerance, contiguous);
+
+            var path = Path.Combine(Path.GetDirectoryName(_bitmapFilePath) ?? "", "fill-" + Guid.NewGuid().ToString("N") + ".png");
+            FillMaskCache.Save(path, mask);
+
+            var fill = new FillEffect
+            {
+                Color = color,
+                Matched = EffectCompositor.GetColor(pixels, (y * size.Width + x) * 4),
+                MaskFile = path,
+                Region = mask.Region,
+                Over = _effects.OfType<ObscureEffect>().Where(o => o.IsVisible(this)).Select(o => o.Signature).ToArray(),
+            };
+            AddEffect(fill);
+            return fill;
+        }
+
+        /// <summary>Copies every file this image uses into <paramref name="directory"/>, for a paste
+        /// into another session. <paramref name="copy"/> makes the copy and returns its path. Files
+        /// already there are left alone, and a fill whose mask is gone keeps its old path.</summary>
+        public void CopyFilesInto(string directory, Func<string, string> copy)
+        {
+            bool IsOutside(string path) => !String.IsNullOrEmpty(path) && !path.StartsWith(directory, StringComparison.OrdinalIgnoreCase);
+
+            if (IsOutside(_cursorFilePath))
+                CursorFilePath = copy(_cursorFilePath);
+            if (IsOutside(_bitmapFilePath))
+                BitmapFilePath = copy(_bitmapFilePath);
+
+            foreach (var fill in _effects.OfType<FillEffect>())
+            {
+                if (IsOutside(fill.MaskFile) && File.Exists(fill.MaskFile))
+                {
+                    try
+                    {
+                        ReplaceEffect(fill with { MaskFile = copy(fill.MaskFile) });
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // the rest of the image is still worth pasting
+                    }
+                }
+            }
         }
 
         private Rect GetExtendedImageRect()
@@ -593,29 +923,33 @@ namespace Prisc.Drawing.Graphics
             return new Point(x, y);
         }
 
-        private Geometry ShapeToGeometry(ObscuredShape obr)
-        {
-            StreamGeometry geo = new StreamGeometry();
-            using (var ctx = geo.Open())
-            {
-                ctx.BeginFigure(obr.P0, true);
-                ctx.LineTo(obr.P1);
-                ctx.LineTo(obr.P2);
-                ctx.LineTo(obr.P3);
-                ctx.EndFigure(true);
-            }
+        /// <summary>A canvas point in bitmap pixels, through the rotation, stretch, flip and crop.</summary>
+        internal Point CanvasToImage(Point p) => TranslateUnrotatedPointToImageSpace(UnapplyRotation(p));
 
-            return geo;
+        internal Point ImageToCanvas(Point p) => p.Transform(ImageToCanvasMatrix);
+
+        /// <summary>The inverse of <see cref="CanvasToImage"/>.</summary>
+        internal Matrix ImageToCanvasMatrix
+        {
+            get
+            {
+                var crop = Crop.IsEmptyRect() ? new PixelRect(0, 0, BitmapPixelWidth, BitmapPixelHeight) : Crop;
+                var scaleX = (Right - Left) / crop.Width;
+                var scaleY = (Bottom - Top) / crop.Height;
+                return Matrix.CreateTranslation(-crop.X, -crop.Y)
+                       * Matrix.CreateScale(FlipX < 0 ? -scaleX : scaleX, FlipY < 0 ? -scaleY : scaleY)
+                       * Matrix.CreateTranslation(FlipX < 0 ? Right : Left, FlipY < 0 ? Bottom : Top)
+                       * MatrixHelper.Rotation(Angle, CenterOfRotation);
+            }
         }
 
-        // Decoding the screenshot (disk read + PNG decode + optional cursor composite) costs far
+        // Decoding the screenshot (disk read + PNG decode) costs far
         // more than everything else on the undo/redo and editor-open paths, and undo/redo restores
         // snapshots into brand new GraphicImage instances whose [Transient] caches start out null.
         // The decoded result is therefore shared process-wide, keyed by every input that affects
         // it (paths include mtime/size so a rewritten file is not served stale). Entries are never
         // disposed on eviction — live graphics may still be drawing them; the GC reclaims them.
-        private readonly record struct ImageCacheKey(string BitmapPath, long BitmapStamp, string CursorPath, long CursorStamp,
-                                                     PixelRect CursorPosition);
+        private readonly record struct ImageCacheKey(string BitmapPath, long BitmapStamp);
 
         private const int SourceCacheCapacity = 8;
         private static readonly object _sourceCacheLock = new object();
@@ -630,13 +964,7 @@ namespace Prisc.Drawing.Graphics
 
         private void UpdateImageCache()
         {
-            bool compositeCursor = HasCursor && CursorVisible;
-            var key = new ImageCacheKey(
-                _bitmapFilePath,
-                GetFileStamp(_bitmapFilePath),
-                compositeCursor ? _cursorFilePath : null,
-                compositeCursor ? GetFileStamp(_cursorFilePath) : 0,
-                compositeCursor ? _cursorPosition : default);
+            var key = new ImageCacheKey(_bitmapFilePath, GetFileStamp(_bitmapFilePath));
 
             lock (_sourceCacheLock)
             {
@@ -649,7 +977,7 @@ namespace Prisc.Drawing.Graphics
                 }
             }
 
-            var loaded = LoadImageSource(compositeCursor);
+            var loaded = LoadImageSource();
 
             lock (_sourceCacheLock)
             {
@@ -668,52 +996,26 @@ namespace Prisc.Drawing.Graphics
             _imageSource = loaded;
         }
 
-        private Bitmap LoadImageSource(bool compositeCursor)
+        private Bitmap LoadImageSource()
         {
-            // decision #22: BitmapFactory.FromStream + Blit → new Bitmap(stream), composited into a
-            // RenderTargetBitmap at image pixel size / 96 DPI (image first, then cursor rect).
             // decision #21 note: bitmaps are normalized to 96 DPI on load so pixel rects == DIP rects.
             Bitmap bi;
             using (var bifs = File.OpenRead(_bitmapFilePath))
                 bi = new Bitmap(bifs);
 
-            bool normalizeDpi = Math.Abs(bi.Dpi.X - 96) > 0.01 || Math.Abs(bi.Dpi.Y - 96) > 0.01;
-
-            if (!compositeCursor && !normalizeDpi)
+            if (Math.Abs(bi.Dpi.X - 96) <= 0.01 && Math.Abs(bi.Dpi.Y - 96) <= 0.01)
                 return bi;
-
-            if (!compositeCursor)
-            {
-                // DPI is metadata only — re-tag the pixels as 96 DPI with a raw copy (no render pass)
-                var copied = TryCopyPixels(bi);
-                if (copied != null)
-                {
-                    bi.Dispose();
-                    return copied;
-                }
-            }
 
             using (bi)
             {
-                using var rtb = new RenderTargetBitmap(bi.PixelSize, new Vector(96, 96));
-                using (var ctx = rtb.CreateDrawingContext())
-                {
-                    ctx.DrawImage(bi, new Rect(0, 0, bi.PixelSize.Width, bi.PixelSize.Height));
-
-                    if (compositeCursor)
-                    {
-                        using var curfs = File.OpenRead(_cursorFilePath);
-                        using var wcursor = new Bitmap(curfs);
-                        ctx.DrawImage(wcursor, new Rect(wcursor.Size), _cursorPosition.ToRect());
-                    }
-                }
-
-                // a RenderTargetBitmap is not a readable bitmap — CreateScaledBitmap (obscure cache)
-                // throws "invalid source bitmap type" on it — so copy the pixels out into a plain
-                // (readable) bitmap, falling back to a PNG round-trip if the copy is unsupported.
-                var copied = TryCopyPixels(rtb);
+                // DPI is metadata only: re-tag the pixels as 96 DPI with a raw copy (no render pass)
+                var copied = TryCopyPixels(bi);
                 if (copied != null)
                     return copied;
+
+                using var rtb = new RenderTargetBitmap(bi.PixelSize, new Vector(96, 96));
+                using (var ctx = rtb.CreateDrawingContext())
+                    ctx.DrawImage(bi, new Rect(0, 0, bi.PixelSize.Width, bi.PixelSize.Height));
 
                 using var ms = new MemoryStream();
                 rtb.Save(ms, PngBitmapEncoderOptions.Default);
@@ -723,9 +1025,7 @@ namespace Prisc.Drawing.Graphics
         }
 
         /// <summary>Raw-copies a bitmap's pixels into a readable 96-DPI bitmap, avoiding a render
-        /// pass / PNG round-trip. The raw-data Bitmap constructor is used (not a WriteableBitmap)
-        /// because it produces an immutable bitmap — the only kind Skia's CreateScaledBitmap (the
-        /// pixelate obscure cache) accepts. Returns null if the source does not support
+        /// pass / PNG round-trip. Returns null if the source does not support
         /// CopyPixels.</summary>
         private static Bitmap TryCopyPixels(Bitmap source)
         {
@@ -749,151 +1049,6 @@ namespace Prisc.Drawing.Graphics
             {
                 Marshal.FreeHGlobal(buffer);
             }
-        }
-
-        /// <summary>
-        /// Draws one <see cref="ObscureMode.Blur"/> shape by blurring a copy of the source pixels
-        /// under it. Only the shape's neighborhood is blurred — a whole-image gaussian would cost
-        /// several passes over a 4K screenshot per cache rebuild — and the cut-out is padded by the
-        /// blur reach so the rim the kernel darkens against the transparent outside lands beyond
-        /// the geometry clip. Returns false when the source pixels cannot be read back.
-        /// </summary>
-        private bool TryDrawBlurred(DrawingContext ctx, ObscuredShape shape, int pixelW, int pixelH)
-        {
-            if (_imageSource.Format is not { BitsPerPixel: 32 })
-                return false;
-
-            var format = _imageSource.Format.Value;
-            var sigma = shape.BlurRadius > 0 ? shape.BlurRadius : 8;
-            var region = ShapeRegion(shape, pixelW, pixelH, (int)Math.Ceiling(sigma * 3) + 1);
-            if (region.Width <= 0 || region.Height <= 0)
-                return true; // entirely off-image: nothing to obscure, but not a failure
-
-            var stride = region.Width * 4;
-            var pixels = new byte[stride * region.Height];
-            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-            try
-            {
-                _imageSource.CopyPixels(region, handle.AddrOfPinnedObject(), pixels.Length, stride);
-            }
-            catch (NotSupportedException)
-            {
-                return false;
-            }
-            finally
-            {
-                handle.Free();
-            }
-
-            BoxBlur.Blur3(pixels, region.Width, region.Height, sigma, 4);
-
-            handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-            try
-            {
-                // the raw-data constructor copies the buffer, so the pin ends with this scope
-                using var blurred = new Bitmap(format, AlphaFormat.Premul, handle.AddrOfPinnedObject(), region.Size,
-                                               new Vector(96, 96), stride);
-                using (ctx.PushGeometryClip(ShapeToGeometry(shape)))
-                    ctx.DrawImage(blurred, region.ToRect());
-            }
-            finally
-            {
-                handle.Free();
-            }
-
-            return true;
-        }
-
-        /// <summary>Shape bounds in image pixel space, inflated by <paramref name="pad"/> and
-        /// clamped to the image.</summary>
-        private static PixelRect ShapeRegion(ObscuredShape shape, int pixelW, int pixelH, int pad)
-        {
-            var minX = Math.Min(Math.Min(shape.P0.X, shape.P1.X), Math.Min(shape.P2.X, shape.P3.X));
-            var maxX = Math.Max(Math.Max(shape.P0.X, shape.P1.X), Math.Max(shape.P2.X, shape.P3.X));
-            var minY = Math.Min(Math.Min(shape.P0.Y, shape.P1.Y), Math.Min(shape.P2.Y, shape.P3.Y));
-            var maxY = Math.Max(Math.Max(shape.P0.Y, shape.P1.Y), Math.Max(shape.P2.Y, shape.P3.Y));
-
-            // clamp before narrowing: the points are unvalidated doubles and may sit far outside
-            // int range (a NaN survives the clamp and narrows to 0, giving an empty region)
-            var x0 = (int)Math.Clamp(Math.Floor(minX) - pad, 0, pixelW);
-            var y0 = (int)Math.Clamp(Math.Floor(minY) - pad, 0, pixelH);
-            var x1 = (int)Math.Clamp(Math.Ceiling(maxX) + pad, 0, pixelW);
-            var y1 = (int)Math.Clamp(Math.Ceiling(maxY) + pad, 0, pixelH);
-
-            return new PixelRect(x0, y0, x1 - x0, y1 - y0);
-        }
-
-        private bool UpdateObscureCache()
-        {
-            if (_imageSource == null) UpdateImageCache();
-
-            if (_obscuredShapes?.Any() != true)
-            {
-                _imageObscured = null;
-                return false;
-            }
-
-            double blurScale = 0;
-            Bitmap blurCache = null;
-
-            var pixelW = _imageSource.PixelSize.Width;
-            var pixelH = _imageSource.PixelSize.Height;
-
-            // decision #24: NearestNeighbor visual scaling → PushRenderOptions(BitmapInterpolationMode.None)
-            var obscured = new RenderTargetBitmap(new PixelSize(pixelW, pixelH), new Vector(96, 96));
-            using (var ctx = obscured.CreateDrawingContext())
-            using (ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
-            {
-                foreach (var o in _obscuredShapes)
-                {
-                    if (o.Mode == ObscureMode.Solid)
-                    {
-                        using (ctx.PushGeometryClip(ShapeToGeometry(o)))
-                            ctx.DrawRectangle(Brushes.Black, null, new Rect(0, 0, pixelW, pixelH));
-                        continue;
-                    }
-
-                    // Blur needs a pixel read-back, which a Bitmap is allowed not to support; fall
-                    // through to mosaic when it fails, because an obscured region must never render
-                    // unobscured.
-                    if (o.Mode == ObscureMode.Blur && TryDrawBlurred(ctx, o, pixelW, pixelH))
-                        continue;
-
-                    var sc = o.BlurRadius > 0 ? 1 / o.BlurRadius : 0.125;
-
-                    if (sc != blurScale || blurCache == null)
-                    {
-                        // decision #23: TransformedBitmap downscale → CreateScaledBitmap, cached per scale factor
-                        blurScale = sc;
-                        var scaledSize = new PixelSize(
-                            Math.Max(1, (int)Math.Round(pixelW * sc)),
-                            Math.Max(1, (int)Math.Round(pixelH * sc)));
-                        blurCache?.Dispose();
-                        blurCache = _imageSource.CreateScaledBitmap(scaledSize, BitmapInterpolationMode.LowQuality);
-                    }
-
-                    using (ctx.PushGeometryClip(ShapeToGeometry(o)))
-                        ctx.DrawImage(blurCache, new Rect(0, 0, pixelW, pixelH));
-                }
-            }
-
-            blurCache?.Dispose();
-
-            // this overlay is drawn over the image every frame it renders; a live RenderTargetBitmap
-            // is a surface-backed image (slower to draw repeatedly, and it pins a full GPU surface),
-            // so copy the pixels out into an immutable bitmap and release the surface.
-            var copied = TryCopyPixels(obscured);
-            if (copied != null)
-            {
-                obscured.Dispose();
-                _imageObscured = copied;
-            }
-            else
-            {
-                _imageObscured = obscured;
-            }
-
-            return true;
         }
     }
 }

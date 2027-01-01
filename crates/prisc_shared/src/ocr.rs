@@ -94,10 +94,10 @@ pub const RESULT_FILE_NAME: &str = "ocr.json";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OcrLine {
     pub text: String,
-    /// The line's approximate glyph-ink rect, in virtual-desktop screen
-    /// coordinates — the bubble renderer sizes and places its pill from
-    /// this, so it must track the SOURCE text's visual extent, not the
-    /// detector's padded box (see `UNCLIP_TIGHTEN` in `prisc_ai`'s `ocr.rs`). Already
+    /// The line's glyph-ink rect, in virtual-desktop screen coordinates — the
+    /// bubble renderer stretches its own text to exactly these corners, so it
+    /// must be the SOURCE text's visual extent, not the detector's padded box
+    /// (see `ink_rect` in `prisc_ai`'s `ocr.rs`). Already
     /// offset by the crop origin the extractor actually used.
     #[serde(with = "rect_f32")]
     pub rect: ScreenRectF,

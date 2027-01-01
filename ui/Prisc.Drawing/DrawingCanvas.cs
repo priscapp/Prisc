@@ -15,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
 using Prisc.Config;
+using Prisc.Drawing.Effects;
 using Prisc.Drawing.Graphics;
 using Prisc.Drawing.History;
 using Prisc.Drawing.Rendering;
@@ -89,6 +90,13 @@ namespace Prisc.Drawing
         public static readonly StyledProperty<ObscureMode> ObscureModeProperty =
             AvaloniaProperty.Register<DrawingCanvas, ObscureMode>(nameof(ObscureMode), ObscureMode.Mosaic,
                                                                   defaultBindingMode: BindingMode.TwoWay);
+
+        public static readonly StyledProperty<double> FillToleranceProperty =
+            AvaloniaProperty.Register<DrawingCanvas, double>(nameof(FillTolerance), SavedToolSettings.DefaultTolerance,
+                                                             defaultBindingMode: BindingMode.TwoWay);
+
+        public static readonly StyledProperty<bool> FillContiguousProperty =
+            AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(FillContiguous), true, defaultBindingMode: BindingMode.TwoWay);
 
         public static readonly StyledProperty<bool> IsPanningProperty =
             AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(IsPanning));
@@ -266,6 +274,19 @@ namespace Prisc.Drawing
         /// <summary>Item source for the property-bar mode selector — XAML cannot enumerate an enum.</summary>
         public static ObscureMode[] ObscureModeValues { get; } = (ObscureMode[])Enum.GetValues(typeof(ObscureMode));
 
+        /// <summary>The bucket fill's tolerance, in percent.</summary>
+        public double FillTolerance
+        {
+            get => GetValue(FillToleranceProperty);
+            set => SetValue(FillToleranceProperty, value);
+        }
+
+        public bool FillContiguous
+        {
+            get => GetValue(FillContiguousProperty);
+            set => SetValue(FillContiguousProperty, value);
+        }
+
         public bool IsPanning
         {
             get => GetValue(IsPanningProperty);
@@ -414,6 +435,18 @@ namespace Prisc.Drawing
         /// <summary>Raised when <see cref="IsTextEditing"/> changes.</summary>
         public event EventHandler TextEditingChanged;
 
+        /// <summary>The effect selected within the one selected image, or null. The image itself stays
+        /// selected; anything that would select another graphic, or a second one, ends it.</summary>
+        public ImageEffect SelectedEffect => EffectOwner?.SelectedEffect;
+
+        private GraphicImage EffectOwner => GraphicsList?.SelectedItems is { Length: 1 } sel ? sel[0] as GraphicImage : null;
+
+        /// <summary>Raised when another effect, or none, becomes the <see cref="SelectedEffect"/>.</summary>
+        public event EventHandler EffectSelectionChanged;
+
+        /// <summary>Raised when a bucket fill could not be made because its mask could not be saved.</summary>
+        public event EventHandler FillFailed;
+
         /// <summary>
         /// Where the tool skills bind their settings (color, line width, font...). Null means the
         /// editor's persisted <c>SettingsRoot.Current.Editor.GetToolSettings</c>; the overlay
@@ -483,6 +516,9 @@ namespace Prisc.Drawing
 
         // SyncObjectState bindings (decision table #11/#12)
         private readonly List<IDisposable> _skillBindings = new List<IDisposable>();
+        // a binding holds its source weakly and nothing else refers to these: without the list one is
+        // collected while in use, and the property bar's edits are lost
+        private readonly List<EffectSettingSource> _effectSettingSources = new List<EffectSettingSource>();
         private readonly HashSet<string> _boundGraphicProps = new HashSet<string>();
         private GraphicBase _boundGraphic;
         private bool _syncingState;
@@ -498,9 +534,14 @@ namespace Prisc.Drawing
         // event was part of the R2 storm. SelectedItems identity is a valid input because the
         // collection keeps the same array instance when membership+order are unchanged.
         private GraphicBase[] _lastSyncSelection;
+        private string _lastSyncEffectId;
         private ToolType _lastSyncTool;
         private bool _lastSyncPanning;
         private bool _syncStateForced = true; // force the first run + after undo/redo/restore
+
+        // what EffectSelectionChanged was last raised for
+        private GraphicImage _lastEffectOwner;
+        private string _lastEffectId;
 
         private ScaleTransform _scaleTransform2;
         private TranslateTransform _translateTransform;
@@ -526,6 +567,7 @@ namespace Prisc.Drawing
             [ToolType.StickyNote] = (typeof(GraphicStickyNote), Skill.None),
             [ToolType.Count] = (typeof(GraphicCount), Skill.None),
             [ToolType.Pixelate] = (null, Skill.BlurRadius | Skill.ObscureMode),
+            [ToolType.BucketFill] = (null, Skill.Color | Skill.Tolerance | Skill.Contiguous),
             [ToolType.Measure] = (typeof(GraphicMeasure), Skill.None),
         };
 
@@ -663,6 +705,7 @@ namespace Prisc.Drawing
             _toolStore[ToolType.StickyNote] = Desc(ToolType.StickyNote, "Sticky Note", new ToolStickyNote());
             _toolStore[ToolType.Count] = Desc(ToolType.Count, "Step Count", new ToolCount());
             _toolStore[ToolType.Pixelate] = Desc(ToolType.Pixelate, "Pixelate", new ToolPixelate());
+            _toolStore[ToolType.BucketFill] = Desc(ToolType.BucketFill, "Bucket Fill", new ToolBucketFill());
             _toolStore[ToolType.Measure] = Desc(ToolType.Measure, "Measure", toolMeasure);
             // overlay-only (not in the editor's toolbar or ToolRegistry): no object type and no
             // skills, so SyncObjectState never creates a settings entry for it
@@ -919,6 +962,7 @@ namespace Prisc.Drawing
             CurrentTool.Instance.SetCursor(this);
             SetHoveredGraphic(null);
             SetHoveredGraphics(null);
+            _artworkView?.InvalidateVisual(); // effect outlines come and go with the pointer tool
 
             SyncObjectState();
         }
@@ -1225,6 +1269,7 @@ namespace Prisc.Drawing
 
         public void SelectAll()
         {
+            ClearEffectSelection(); // on its own, an image that is already selected would keep it
             // batch path (final-design §A.4): the collection flips IsSelected in one O(n) sweep
             // with a single deferred SelectedItems rebuild instead of a rebuild per item
             GraphicsList.SelectAll();
@@ -1275,6 +1320,16 @@ namespace Prisc.Drawing
             GraphicsList.RequestValidation();
         }
 
+        /// <summary>Deletes a single graphic, selected or not. The rest of the selection is kept.</summary>
+        public void DeleteGraphic(GraphicBase g)
+        {
+            if (g == null || !GraphicsList.Contains(g))
+                return;
+
+            CommitPendingToolWork();
+            DeleteGraphics([g]);
+        }
+
         /// <summary>Locks or unlocks every selected graphic. The selection is kept, so the
         /// handles come and go in place. One history step; a no-op when nothing would change.</summary>
         public void SetSelectionLocked(bool locked)
@@ -1303,9 +1358,11 @@ namespace Prisc.Drawing
             if (g == null || !GraphicsList.Contains(g))
                 return;
 
+            var selectedEffect = SelectedEffect;
+            ClearEffectSelection(); // the row of an image stands for the image, not for its effect
             if (additive)
             {
-                g.IsSelected = !g.IsSelected;
+                g.IsSelected = !g.IsSelected || (selectedEffect != null && g is GraphicImage);
             }
             else
             {
@@ -1349,8 +1406,107 @@ namespace Prisc.Drawing
             SyncObjectState();
         }
 
+        // ====================================================================
+        // Image effects: selection, and the operations the canvas and the layers panel share. Each
+        // is one history step.
+        // ====================================================================
+
+        /// <summary>Selects an effect of <paramref name="image"/>, along with the image and nothing
+        /// else. No history commit, like any selection.</summary>
+        public void SelectEffect(GraphicImage image, string id)
+        {
+            if (image == null || !GraphicsList.Contains(image))
+                return;
+
+            image.EndCrop();
+            UnselectAllExcept(image);
+            image.IsSelected = true;
+            image.SelectedEffectId = id;
+        }
+
+        /// <summary>Deselects the effect, leaving its image selected.</summary>
+        public void ClearEffectSelection()
+        {
+            if (EffectOwner is { } image)
+                image.SelectedEffectId = null;
+        }
+
+        /// <summary>Shows or hides an effect. Hiding the selected one deselects it, as hiding a
+        /// graphic does.</summary>
+        public void SetEffectVisible(GraphicImage image, string id, bool visible)
+        {
+            if (image?.FindEffect(id) is not { } effect || !GraphicsList.Contains(image) || effect.IsVisible(image) == visible)
+                return;
+
+            CommitPendingToolWork();
+            if (!visible && image.SelectedEffectId == id)
+                image.SelectedEffectId = null;
+            effect.SetVisible(image, visible);
+            AddCommandToHistory(false);
+        }
+
+        /// <summary>Deletes an effect. The captured cursor is only switched off, so that the cursor
+        /// button can bring it back.</summary>
+        public void DeleteEffect(GraphicImage image, string id)
+        {
+            if (image?.FindEffect(id) is not { } effect || !GraphicsList.Contains(image))
+                return;
+
+            CommitPendingToolWork();
+            if (image.SelectedEffectId == id)
+                image.SelectedEffectId = null;
+            effect.Delete(image);
+            AddCommandToHistory(false);
+        }
+
+        /// <summary>Moves an effect to <paramref name="index"/> (clamped) among its image's effects,
+        /// counted from the bottom.</summary>
+        public void MoveEffectToIndex(GraphicImage image, string id, int index)
+        {
+            if (image?.FindEffect(id) == null || !GraphicsList.Contains(image))
+                return;
+
+            CommitPendingToolWork();
+            image.MoveEffect(id, index);
+            AddCommandToHistory(false);
+        }
+
+        /// <summary>The reorder commands, for a selected effect: one place up or down among those
+        /// the layers panel lists, or all the way. False when no effect is selected.</summary>
+        private bool TryMoveSelectedEffect(int direction, bool allTheWay)
+        {
+            if (SelectedEffect is not { } effect)
+                return false;
+
+            var image = EffectOwner;
+            var effects = image.Effects;
+            var index = effects.TakeWhile(e => e.Id != effect.Id).Count();
+            var target = index;
+            for (int i = index + direction; i >= 0 && i < effects.Count; i += direction)
+            {
+                if (!effects[i].IsListed(image))
+                    continue;
+                target = i;
+                if (!allTheWay)
+                    break;
+            }
+
+            if (target != index)
+                MoveEffectToIndex(image, effect.Id, target);
+            return true;
+        }
+
+        internal void OnFillFailed() => FillFailed?.Invoke(this, EventArgs.Empty);
+
+        /// <summary>Deletes the selected effect if there is one, otherwise the selected graphics.</summary>
         public void Delete()
         {
+            if (SelectedEffect is { } effect)
+            {
+                DeleteEffect(EffectOwner, effect.Id);
+                return;
+            }
+
             DeleteGraphics(GraphicsList.SelectedItems);
         }
 
@@ -1425,6 +1581,18 @@ namespace Prisc.Drawing
             if (SelectedCount > 0 && (offsetX != 0 || offsetY != 0))
             {
                 CommitPendingToolWork();
+                if (SelectedEffect is { } effect)
+                {
+                    // the arrows are about the effect; one that cannot move leaves the image where it is
+                    if (EffectOwner is { Locked: false } image && effect is IQuadEffect quad)
+                    {
+                        image.MoveQuadEffect(effect.Id, quad.Quad, image.CanvasToImage(new Point(offsetX, offsetY)) - image.CanvasToImage(default));
+                        AddCommandToHistory(true);
+                    }
+
+                    return;
+                }
+
                 foreach (var obj in GraphicsList.SelectedItems)
                 {
                     if (!obj.Locked)
@@ -1438,11 +1606,15 @@ namespace Prisc.Drawing
 
         public void MoveToFront()
         {
-            MoveToIndex(int.MaxValue);
+            if (!TryMoveSelectedEffect(1, allTheWay: true))
+                MoveToIndex(int.MaxValue);
         }
 
         public void MoveForward()
         {
+            if (TryMoveSelectedEffect(1, allTheWay: false))
+                return;
+
             int idx = GraphicsList.IndexOf(b => b.IsSelected);
             if (idx >= 0)
             {
@@ -1452,6 +1624,9 @@ namespace Prisc.Drawing
 
         public void MoveBackward()
         {
+            if (TryMoveSelectedEffect(-1, allTheWay: false))
+                return;
+
             int idx = GraphicsList.IndexOf(b => b.IsSelected);
             if (idx >= 0)
             {
@@ -1461,7 +1636,8 @@ namespace Prisc.Drawing
 
         public void MoveToBack()
         {
-            MoveToIndex(0);
+            if (!TryMoveSelectedEffect(-1, allTheWay: true))
+                MoveToIndex(0);
         }
 
         private void MoveToIndex(int idx)
@@ -1843,8 +2019,16 @@ namespace Prisc.Drawing
         {
             if (e.PropertyName == nameof(GraphicCollection.SelectedItems))
             {
+                OnEffectSelectionMayHaveChanged();
                 SyncObjectState();
                 RequeryCommands();
+            }
+            else if (e.PropertyName == nameof(GraphicImage.SelectedEffect))
+            {
+                OnEffectSelectionMayHaveChanged();
+                // an undo or restore is still writing fields; it syncs once it is through
+                if (!_syncingState)
+                    SyncObjectState();
             }
             else if (e.PropertyName == nameof(GraphicCollection.Count))
             {
@@ -1857,6 +2041,24 @@ namespace Prisc.Drawing
                 _isAutoFit = false;
                 _artworkView?.InvalidateVisual(); // the background fill covers the new bounds
             }
+        }
+
+        private void OnEffectSelectionMayHaveChanged()
+        {
+            // an effect is only ever selected within a sole selection
+            var selected = GraphicsList.SelectedItems;
+            if (selected.Length > 1)
+                foreach (var g in selected)
+                    if (g is GraphicImage { SelectedEffect: not null } image)
+                        image.SelectedEffectId = null;
+
+            var owner = EffectOwner is { SelectedEffect: not null } sole ? sole : null;
+            if (ReferenceEquals(owner, _lastEffectOwner) && owner?.SelectedEffectId == _lastEffectId)
+                return;
+
+            _lastEffectOwner = owner;
+            _lastEffectId = owner?.SelectedEffectId;
+            EffectSelectionChanged?.Invoke(this, EventArgs.Empty);
         }
 
         /// <summary>
@@ -1902,11 +2104,13 @@ namespace Prisc.Drawing
             // and order are unchanged), the tool, panning mode, or a forced resync (first run and
             // undo/redo/restore, which write fields directly underneath any active bindings).
             var selected = GraphicsList.SelectedItems;
-            if (!_syncStateForced && ReferenceEquals(selected, _lastSyncSelection) &&
+            var selectedEffect = SelectedEffect;
+            if (!_syncStateForced && ReferenceEquals(selected, _lastSyncSelection) && selectedEffect?.Id == _lastSyncEffectId &&
                 Tool == _lastSyncTool && IsPanning == _lastSyncPanning)
                 return;
             _syncStateForced = false;
             _lastSyncSelection = selected;
+            _lastSyncEffectId = selectedEffect?.Id;
             _lastSyncTool = Tool;
             _lastSyncPanning = IsPanning;
 
@@ -1917,6 +2121,7 @@ namespace Prisc.Drawing
                 foreach (var binding in _skillBindings)
                     binding.Dispose();
                 _skillBindings.Clear();
+                _effectSettingSources.Clear();
                 DetachBoundGraphic();
 
                 // before the panning early-out below: the canvas rows are shown for a held-key pan
@@ -1983,9 +2188,28 @@ namespace Prisc.Drawing
                     AddSettingBinding(Skill.Radius, CornerRadiusProperty, nameof(SavedToolSettings.CornerRadius));
                     AddSettingBinding(Skill.DashStyle, DashStyleProperty, nameof(SavedToolSettings.DashStyle));
                     AddSettingBinding(Skill.ObscureMode, ObscureModeProperty, nameof(SavedToolSettings.ObscureMode));
+                    AddSettingBinding(Skill.Tolerance, FillToleranceProperty, nameof(SavedToolSettings.Tolerance));
+                    AddSettingBinding(Skill.Contiguous, FillContiguousProperty, nameof(SavedToolSettings.Contiguous));
 
                     SubjectType = "Tool";
                     SubjectName = CurrentTool.Name;
+                    SubjectSkill = skills;
+                }
+                // an effect selected within an image has settings of its own. The image can still be
+                // cropped: a new effect is left selected, and this button is the way into a crop.
+                else if (selectedEffect != null)
+                {
+                    var skills = Skill.Crop;
+                    foreach (var setting in selectedEffect.Kind.Settings)
+                    {
+                        var source = new EffectSettingSource(this, (GraphicImage)selected[0], selectedEffect, setting);
+                        _effectSettingSources.Add(source);
+                        _skillBindings.Add(this.Bind(GetSkillProperty(setting.Skill), new Binding(nameof(source.Value)) { Source = source }));
+                        skills |= setting.Skill;
+                    }
+
+                    SubjectType = "Selection";
+                    SubjectName = selectedEffect.DisplayName;
                     SubjectSkill = skills;
                 }
                 // if there is precisely 1 object selected, use the object skills
@@ -2051,6 +2275,16 @@ namespace Prisc.Drawing
                 _syncingState = prev;
             }
         }
+
+        /// <summary>The canvas property the bar edits for a skill, for the skills effects use. A new
+        /// kind of effect setting needs a skill, its row here and a field in the property bar.</summary>
+        private static AvaloniaProperty GetSkillProperty(Skill skill) => skill switch
+        {
+            Skill.Color => ObjectColorProperty,
+            Skill.BlurRadius => BlurRadiusProperty,
+            Skill.ObscureMode => ObscureModeProperty,
+            _ => throw new ArgumentOutOfRangeException(nameof(skill), skill, "No canvas property for this skill."),
+        };
 
         private void DetachBoundGraphic()
         {
@@ -2146,11 +2380,12 @@ namespace Prisc.Drawing
                     return;
                 }
 
-                // the eraser treats a double-click as two clicks (it has nothing to activate), and
-                // so do locked tools and the overlay's drawing tools (they are sticky: a quick
-                // second press draws again); there only the select tool hands a double-click to
-                // Activate
-                if (e.ClickCount == 2 && (!KeepsTool || Tool == ToolType.Pointer) && Tool != ToolType.Eraser)
+                // the eraser and the bucket fill treat a double-click as two clicks (they have
+                // nothing to activate), and so do locked tools and the overlay's drawing tools (they
+                // are sticky: a quick second press draws again); there only the select tool hands a
+                // double-click to Activate
+                if (e.ClickCount == 2 && (!KeepsTool || Tool == ToolType.Pointer)
+                    && Tool != ToolType.Eraser && Tool != ToolType.BucketFill)
                 {
                     // on double click, execute GraphicBase.Activate().
                     // this allows GraphicText to launch an editor etc.
@@ -2193,6 +2428,10 @@ namespace Prisc.Drawing
                 {
                     UnselectAll();
                     hitObject.IsSelected = true;
+                }
+                else if (SelectedEffect != null && !ToolPointer.IsOnSelectedEffect(this, point))
+                {
+                    ClearEffectSelection(); // the menu is then about the image
                 }
 
                 // ContextMenu (Placement = Pointer) opens automatically on right-click release.
@@ -2475,6 +2714,13 @@ namespace Prisc.Drawing
                 && GraphicsList.SelectedItems[0] is GraphicImage { Editing: true } img)
             {
                 img.EndCrop(commit: key == Key.Enter);
+                return true;
+            }
+
+            // the first Escape goes from an effect back to its image, the next one deselects that
+            if (key == Key.Escape && !IsToolDragActive && SelectedEffect != null)
+            {
+                ClearEffectSelection();
                 return true;
             }
 
@@ -2849,13 +3095,26 @@ namespace Prisc.Drawing
         /// </summary>
         public void EnsureVisible(GraphicBase g, double padding = 16)
         {
-            if (g == null || Bounds.Width <= 0 || Bounds.Height <= 0)
+            if (g != null)
+                EnsureVisible(g.Bounds, padding);
+        }
+
+        /// <summary>The same for an effect: the part of its image it covers, or the whole image for
+        /// one that is not about a part.</summary>
+        public void EnsureVisible(GraphicImage image, string effectId)
+        {
+            if (image?.FindEffect(effectId) is { } effect)
+                EnsureVisible(image.GetEffectOutline(effect)?.Bounds ?? image.Bounds, 16);
+        }
+
+        private void EnsureVisible(Rect b, double padding)
+        {
+            if (Bounds.Width <= 0 || Bounds.Height <= 0)
                 return;
 
             // canvas space -> viewport space is v = c * scale + ContentOffset, with the same
             // s = ContentScale/DpiZoom the rest of the zoom/pan code uses
             var scale = ContentScale / DpiZoom;
-            var b = g.Bounds;
             var offset = ContentOffset;
 
             var dx = PanShift(b.Left * scale + offset.X, b.Width * scale, Bounds.Width, padding);

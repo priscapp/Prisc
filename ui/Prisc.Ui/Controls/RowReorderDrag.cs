@@ -65,6 +65,10 @@ namespace Prisc.UI.Controls
         /// whole list, unless the host partitions rows into blocks a drag cannot cross.</summary>
         (int Start, int End) SlotGroup(int row);
 
+        /// <summary>Moves an insertion slot to the nearest one the given row can go to, for a host
+        /// where some rows belong to the row above them. Every slot of the group by default.</summary>
+        int SnapSlot(int row, int slot) => slot;
+
         /// <summary>False refuses the press outright — e.g. while another control's gesture owns
         /// the model and a mid-gesture mutation would be rolled back with it.</summary>
         bool CanBeginDrag { get; }
@@ -250,7 +254,8 @@ namespace Prisc.UI.Controls
             }
 
             var (start, end) = _host.SlotGroup(_fromRow);
-            SetDropSlot(RowReorderMath.DropSlot(start, end, y, _host.RowExtent), start, end);
+            var slot = RowReorderMath.DropSlot(start, end, y, _host.RowExtent);
+            SetDropSlot(_host.SnapSlot(_fromRow, slot), start, end);
         }
 
         private void Owner_PointerReleased(object sender, PointerReleasedEventArgs e)
