@@ -748,6 +748,7 @@ fn extract_region(region: ScreenRect, buffer: &CapturedDesktop, peek: Option<&Wi
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
@@ -948,14 +949,18 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    /// A path no other test has. The clock alone does not make it so: it ticks
+    /// in microseconds on macOS, and tests start on several threads at once.
     fn temp_session_dir() -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         std::env::temp_dir().join(format!(
-            "prisc_scroll_action_{}_{}",
+            "prisc_scroll_action_{}_{}_{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
-                .as_nanos()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ))
     }
 
