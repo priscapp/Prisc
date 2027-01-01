@@ -129,6 +129,20 @@ namespace Prisc.Ui.Tests
         }
 
         [AvaloniaFact]
+        public void Delete_OfAnUnselectedRow_KeepsTheSelection()
+        {
+            _canvas.SelectEffect(_image, _image.Effects[1].Id);
+            ClickButton(0, "Delete");
+            Assert.Equal(new[] { "Image", "  Obscure", "  Obscure*", "  Cursor", "Rectangle" }, Names());
+            ClickButton(1, "Delete");
+            Assert.Equal(new[] { "Image", "  Obscure*", "  Cursor", "Rectangle" }, Names());
+
+            // the image goes, not its selected effect
+            ClickButton(0, "Delete");
+            Assert.Equal(new[] { "Rectangle" }, Names());
+        }
+
+        [AvaloniaFact]
         public void Drag_ReordersAnEffectWithinItsImage()
         {
             Assert.Equal(6, Rows.Count);

@@ -1225,6 +1225,16 @@ namespace Prisc.Drawing
             GraphicsList.RequestValidation();
         }
 
+        /// <summary>Deletes a single graphic, selected or not. The rest of the selection is kept.</summary>
+        public void DeleteGraphic(GraphicBase g)
+        {
+            if (g == null || !GraphicsList.Contains(g))
+                return;
+
+            CommitPendingToolWork();
+            DeleteGraphics([g]);
+        }
+
         /// <summary>Locks or unlocks every selected graphic. The selection is kept, so the
         /// handles come and go in place. One history step; a no-op when nothing would change.</summary>
         public void SetSelectionLocked(bool locked)

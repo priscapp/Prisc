@@ -26,7 +26,7 @@ namespace Prisc.UI.Controls
     /// exposes only coarse signals (StructureChanged + SelectedItems/Count PropertyChanged);
     /// per-graphic PropertyChanged subscriptions are unsafe because reorders drop them
     /// (RemoveAt calls DisconnectFromParent). Mutations go through the canvas's public
-    /// panel seam (ToggleHidden/ToggleLocked/SetPanelSelection/MoveGraphicToIndex, and the *Effect
+    /// panel seam (ToggleHidden/ToggleLocked/DeleteGraphic/SetPanelSelection/MoveGraphicToIndex, and the *Effect
     /// methods for the effects of an image, which are listed under it) so every change is committed
     /// to undo history by the canvas itself.
     /// </summary>
@@ -286,36 +286,27 @@ namespace Prisc.UI.Controls
             if (g is GraphicImage)
                 left.Children.Add(BuildRasterBadge());
 
-            // eye + lock toggles route through the canvas seam (each is one undo step). The seam
+            // lock + eye toggles route through the canvas seam (each is one undo step). The seam
             // raises no coarse collection signal for an unselected graphic, so refresh explicitly.
-            var eye = BuildRowButton(g.Hidden ? "IconEyeOff" : "IconEye", g.Hidden ? "Show" : "Hide", () =>
-            {
-                canvas.ToggleHidden(g);
-                ScheduleRebuild();
-            });
-            Grid.SetColumn(eye, 2);
-            grid.Children.Add(eye);
-
             var lockBtn = BuildRowButton(g.Locked ? "IconLock" : "IconLockOpen", g.Locked ? "Unlock" : "Lock", () =>
             {
                 canvas.ToggleLocked(g);
                 ScheduleRebuild();
             }, iconOpacity: g.Locked ? 1.0 : 0.6);
-            Grid.SetColumn(lockBtn, 3);
+            Grid.SetColumn(lockBtn, 2);
             grid.Children.Add(lockBtn);
 
-            if (selected)
+            var eye = BuildRowButton(g.Hidden ? "IconEyeOff" : "IconEye", g.Hidden ? "Show" : "Hide", () =>
             {
-                // sole-select first so CommandDelete's "delete selected" semantics remove only
-                // this row even when the canvas has a wider multi-selection
-                var delete = BuildRowButton("IconDelete", "Delete", () =>
-                {
-                    canvas.SetPanelSelection(g, false);
-                    ((ICommand)canvas.CommandDelete).Execute(null);
-                });
-                Grid.SetColumn(delete, 4);
-                grid.Children.Add(delete);
-            }
+                canvas.ToggleHidden(g);
+                ScheduleRebuild();
+            });
+            Grid.SetColumn(eye, 3);
+            grid.Children.Add(eye);
+
+            var delete = BuildRowButton("IconDelete", "Delete", () => canvas.DeleteGraphic(g));
+            Grid.SetColumn(delete, 4);
+            grid.Children.Add(delete);
 
             var row = BuildRowBorder(grid, selected);
             row.PointerPressed += (s, e) =>
@@ -352,27 +343,24 @@ namespace Prisc.UI.Controls
             var grid = BuildRowGrid(effect.IconKey, effect.DisplayName, !visible || image.Hidden, displayIndex, draggable, out _);
             grid.Margin = new Thickness(EffectRowIndent, 0, 0, 0);
 
+            // an effect has no lock of its own; the empty cell keeps the eyes in one column
+            var noLock = BuildRowButton("IconLockOpen", null, () => { }, iconOpacity: 0);
+            noLock.IsEnabled = false;
+            noLock.IsHitTestVisible = false;
+            Grid.SetColumn(noLock, 2);
+            grid.Children.Add(noLock);
+
             var eye = BuildRowButton(visible ? "IconEye" : "IconEyeOff", visible ? "Hide" : "Show", () =>
             {
                 canvas.SetEffectVisible(image, effect.Id, !visible);
                 ScheduleRebuild();
             });
-            Grid.SetColumn(eye, 2);
+            Grid.SetColumn(eye, 3);
             grid.Children.Add(eye);
 
-            // an effect has no lock of its own; the empty cell keeps the eyes in one column
-            var noLock = BuildRowButton("IconLockOpen", null, () => { }, iconOpacity: 0);
-            noLock.IsEnabled = false;
-            noLock.IsHitTestVisible = false;
-            Grid.SetColumn(noLock, 3);
-            grid.Children.Add(noLock);
-
-            if (selected)
-            {
-                var delete = BuildRowButton("IconDelete", "Delete", () => canvas.DeleteEffect(image, effect.Id));
-                Grid.SetColumn(delete, 4);
-                grid.Children.Add(delete);
-            }
+            var delete = BuildRowButton("IconDelete", "Delete", () => canvas.DeleteEffect(image, effect.Id));
+            Grid.SetColumn(delete, 4);
+            grid.Children.Add(delete);
 
             var row = BuildRowBorder(grid, selected);
             row.PointerPressed += (_, e) =>
