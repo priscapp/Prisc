@@ -169,7 +169,9 @@ public static class ClipboardImpl
                     // DataFormat.Bitmap rather than pngDataFormat: it resolves to the same native
                     // identifier but also decodes whatever the source app published, so images
                     // copied from other applications paste correctly.
-                    if (clipGraphics == null && data.Contains(DataFormat.Bitmap))
+                    // Read next to canvas data too, as on Windows: uploading the clipboard and the
+                    // color picker only take the image.
+                    if (data.Contains(DataFormat.Bitmap))
                         clipImage = await data.TryGetValueAsync(DataFormat.Bitmap).ConfigureAwait(false);
                 }
             } catch {; }
