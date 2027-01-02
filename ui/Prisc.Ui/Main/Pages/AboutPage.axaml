@@ -121,7 +121,7 @@
                  to keep displaying them, and NOTICE term 1 (section 7(b)) requires a fork to add
                  "Based on Prisc by Caelan Sayler" here. Keep in step with the repository NOTICE. -->
             <TextBlock Classes="Body" TextWrapping="Wrap"
-                       Text="Copyright © 2014–2026 Caelan Sayler." />
+                       Text="Copyright © 2014–2027 Caelan Sayler." />
             <TextBlock Classes="Body" TextWrapping="Wrap"
                        Text="Prisc is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version, together with the additional terms in the NOTICE file." />
             <TextBlock Classes="Body" TextWrapping="Wrap"

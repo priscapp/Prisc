@@ -207,6 +207,6 @@ Requires Windows 10+ or macOS 13.4+.
 
 ## License
 
-Copyright © 2014–2026 Caelan Sayler.
+Copyright © 2014–2027 Caelan Sayler.
 
 Prisc is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version, together with the additional terms in [NOTICE](NOTICE): forks must keep the attribution "Based on Prisc by Caelan Sayler" and must not use the Prisc name or logo. Building from source is covered in [BUILDING.md](BUILDING.md).
