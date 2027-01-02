@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using Prisc.VideoSDK.Media;
 using Prisc.VideoSDK.Thumbs;
 using Xunit;
@@ -411,42 +410,6 @@ namespace Prisc.VideoSDK.Tests
             var snapshot = WaitForComplete(provider, path, dir);
             Assert.Equal(2, provider.BuildCount);
             AssertToneAmplitude(snapshot);
-        }
-
-        [Fact]
-        public async Task Dispose_waits_for_the_running_pass()
-        {
-            using var scheduler = new ThumbWorkScheduler();
-            using var started = new ManualResetEventSlim();
-            using var canceled = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            var provider = new WaveformProvider(scheduler)
-            {
-                PassStarted = token =>
-                {
-                    started.Set();
-                    if (token.WaitHandle.WaitOne(10_000))
-                        canceled.Set();
-                    release.Wait(10_000);
-                },
-            };
-            provider.GetOrStart("no-such-file.mp4", AudioStream, null);
-            Assert.True(started.Wait(10_000));
-
-            var dispose = Task.Run(provider.Dispose);
-            try
-            {
-                Assert.True(canceled.Wait(10_000));
-                // the pass is canceled but has not let go of its file yet
-                Assert.NotSame(dispose, await Task.WhenAny(dispose, Task.Delay(200)));
-            }
-            finally
-            {
-                release.Set();
-            }
-
-            Assert.Same(dispose, await Task.WhenAny(dispose, Task.Delay(4_000)));
-            await dispose;
         }
 
         [Fact]

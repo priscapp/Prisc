@@ -21,9 +21,8 @@ namespace Prisc.VideoSDK.Thumbs
     ///
     /// <para>
     /// <see cref="Dispose"/> cancels every pass this provider started; queued ones evaporate and a
-    /// running one stops within a decode chunk, which Dispose waits for (up to
-    /// <see cref="DisposeDrainMs"/>) so the recording is no longer open afterwards. No
-    /// <see cref="Changed"/> is raised afterwards either.
+    /// running one stops within a decode chunk. It does not wait for them, and no
+    /// <see cref="Changed"/> is raised afterwards.
     /// </para>
     /// </summary>
     public sealed class WaveformProvider : IDisposable
@@ -35,14 +34,7 @@ namespace Prisc.VideoSDK.Thumbs
         /// every ~20 ms of decoded audio; the timeline only needs to repaint at roughly this rate.</summary>
         private const int ChangedThrottleMs = 100;
 
-        /// <summary>How long <see cref="Dispose"/> waits for a running pass to close its file.</summary>
-        private const int DisposeDrainMs = 5000;
-
         private readonly object _gate = new object();
-
-        /// <summary>Held for the length of a pass, so <see cref="Dispose"/> can wait one out. Never
-        /// taken while holding <see cref="_gate"/>, which a pass takes to raise Changed.</summary>
-        private readonly object _passLock = new object();
         private readonly Dictionary<(string Path, int Stream), Entry> _entries =
             new Dictionary<(string, int), Entry>(StreamKeyComparer.Instance);
 
@@ -78,9 +70,6 @@ namespace Prisc.VideoSDK.Thumbs
         /// <summary>Decode passes started (test/diagnostic): a cache hit must not move it.</summary>
         internal int BuildCount => Volatile.Read(ref _builds);
 
-        /// <summary>Called on the scheduler thread as a pass starts (test only).</summary>
-        internal Action<CancellationToken> PassStarted { get; set; }
-
         /// <summary>Waveforms served straight from disk (test/diagnostic).</summary>
         internal int CacheHitCount => Volatile.Read(ref _cacheHits);
 
@@ -112,15 +101,7 @@ namespace Prisc.VideoSDK.Thumbs
                     entry = new Entry(sourcePath, streamIndex, cacheDir, cacheKey);
                     _entries[key] = entry;
                     entry.Handle = _scheduler.Enqueue(ThumbWorkPriority.Waveform,
-                        token =>
-                        {
-                            lock (_passLock)
-                            {
-                                // disposed between the scheduler's own check and the lock
-                                if (!token.IsCancellationRequested)
-                                    Run(entry, token);
-                            }
-                        }, _cts.Token);
+                        token => Run(entry, token), _cts.Token);
                 }
             }
 
@@ -154,8 +135,6 @@ namespace Prisc.VideoSDK.Thumbs
         {
             try
             {
-                PassStarted?.Invoke(token);
-
                 var cached = WaveformCache.TryLoad(entry.CacheDir, entry.SourcePath, entry.StreamIndex,
                     BucketsPerSecond, entry.CacheKey);
                 if (cached != null)
@@ -269,11 +248,6 @@ namespace Prisc.VideoSDK.Thumbs
                 entry.Handle?.Cancel();
 
             timer?.Dispose();
-
-            // A canceled pass still has the recording open until it unwinds, and Windows will not
-            // delete an open file. Bounded, so a stalled read cannot hang the closing window.
-            if (Monitor.TryEnter(_passLock, DisposeDrainMs))
-                Monitor.Exit(_passLock);
         }
 
         private sealed class Entry
