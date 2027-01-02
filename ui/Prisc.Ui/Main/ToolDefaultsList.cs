@@ -27,7 +27,7 @@ namespace Prisc.UI.Config
     /// order, showing at a glance the style a new graphic gets (a swatch, the stroke, the font...).
     /// A row expands in place (one at a time) into the same fields the tool's property bar shows
     /// (built by <see cref="ToolStyleFields"/>, laid out as a form), each with the editors' reset
-    /// dot, and a modified row offers to reset the whole tool.
+    /// dot, plus whether the tool starts out locked, and a modified row offers to reset the whole tool.
     /// </summary>
     /// <remarks>
     /// The rows read <see cref="SettingsEditor.Tools"/> without creating entries: a tool the user
@@ -190,11 +190,13 @@ namespace Prisc.UI.Config
 
         private void OnEditorPropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            // a change to the entries themselves comes through here too (NotifyToolSettingsChanged)
-            // and needs nothing; only a replaced dictionary (an editor's own "reset all") orphans
-            // the rows
+            // a change to the entries themselves comes through here too (NotifyToolSettingsChanged);
+            // only a replaced dictionary (an editor's own "reset all") orphans the rows
             if (e.PropertyName is null or nameof(SettingsEditor.Tools) && !ReferenceEquals(_boundTools, _editor.Tools))
                 Rebuild();
+            else if (e.PropertyName == nameof(SettingsEditor.Tools))
+                foreach (var row in _rows)
+                    row.PickUpNewEntry();
         }
 
         private void Rebuild()
@@ -263,6 +265,7 @@ namespace Prisc.UI.Config
             private readonly RotateTransform _chevronRotation = new();
             private readonly Border _body;
             private readonly Dictionary<ToolStyleField, ResetDefaultButton> _dots = new();
+            private ResetDefaultButton _lockedDot;
             private SavedToolSettings _watched;
 
             public ToolRow(ToolDefaultsList owner, ToolType tool, string name, string iconKey, Skill skills, ToolStyleField[] fields)
@@ -385,6 +388,8 @@ namespace Prisc.UI.Config
 
             private ToolStyleFields Current => Resolve(create: false) is { } s ? For(s) : _defaults;
 
+            private bool IsLocked => Resolve(create: false) is { Locked: true };
+
             public void SetExpanded(bool expanded)
             {
                 if (expanded == IsExpanded)
@@ -398,13 +403,14 @@ namespace Prisc.UI.Config
                     // editing needs the real entry (an editor window may also have made it since)
                     var settings = Resolve(create: true);
                     Watch(settings);
-                    _body.Child = BuildForm(For(settings));
+                    _body.Child = BuildForm(For(settings), settings);
                     Refresh();
                 }
                 else
                 {
                     _body.Child = null;
                     _dots.Clear();
+                    _lockedDot = null;
                 }
 
                 _body.IsVisible = expanded;
@@ -420,6 +426,16 @@ namespace Prisc.UI.Config
                 _watched = settings;
                 if (_watched != null)
                     _watched.PropertyChanged += OnSettingChanged;
+            }
+
+            /// <summary>Follows an entry made since the row was built: an editor's customize flyout
+            /// creates one when it locks a tool nobody has used yet.</summary>
+            public void PickUpNewEntry()
+            {
+                if (_watched != null || Resolve(create: false) is not { } settings)
+                    return;
+                Watch(settings);
+                Refresh();
             }
 
             public void Detach()
@@ -442,11 +458,13 @@ namespace Prisc.UI.Config
             public void Refresh()
             {
                 var current = Current;
-                IsModified = !_fields.All(f => IsFieldDefault(current, f));
+                IsModified = IsLocked || !_fields.All(f => IsFieldDefault(current, f)); // no tool is locked by default
                 _reset.IsVisible = IsModified;
 
                 foreach (var (field, dot) in _dots)
                     dot.CurrentValue = IsFieldDefault(current, field); // shown while it differs from DefaultValue (true)
+                if (_lockedDot != null)
+                    _lockedDot.CurrentValue = IsLocked;
 
                 BuildSummary(current);
                 _owner.UpdateHasChanges();
@@ -477,6 +495,9 @@ namespace Prisc.UI.Config
                             break;
                     }
                 }
+
+                if (IsLocked)
+                    parts.Add("locked");
 
                 if (parts.Count > 0)
                 {
@@ -553,8 +574,8 @@ namespace Prisc.UI.Config
             // ---- expanded: the form ------------------------------------------------------
 
             /// <summary>The shared fields as a form: label, control, and the editors' reset dot
-            /// against this tool's default.</summary>
-            private Control BuildForm(ToolStyleFields fields)
+            /// against this tool's default. The lock comes last: it is about the tool, not the style.</summary>
+            private Control BuildForm(ToolStyleFields fields, SavedToolSettings settings)
             {
                 var grid = new Grid
                 {
@@ -562,27 +583,38 @@ namespace Prisc.UI.Config
                     RowSpacing = 8,
                 };
 
-                for (int i = 0; i < _fields.Length; i++)
+                void AddRow(string text, Control editor, ResetDefaultButton dot)
                 {
-                    var field = _fields[i];
+                    var row = grid.RowDefinitions.Count;
                     grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
                     var label = new TextBlock
                     {
-                        Text = field.Label,
+                        Text = text,
                         MinWidth = 86,
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(0, 0, 16, 0),
                     };
-                    var editor = fields.BuildEditor(field);
                     editor.HorizontalAlignment = HorizontalAlignment.Left;
+                    dot.Margin = new Thickness(10, 0, 0, 0);
+                    dot.VerticalAlignment = VerticalAlignment.Center;
 
+                    Grid.SetRow(label, row);
+                    Grid.SetRow(editor, row);
+                    Grid.SetRow(dot, row);
+                    Grid.SetColumn(editor, 1);
+                    Grid.SetColumn(dot, 2);
+                    grid.Children.Add(label);
+                    grid.Children.Add(editor);
+                    grid.Children.Add(dot);
+                }
+
+                foreach (var field in _fields)
+                {
                     // compares "this field is at its default" with true, so it shows while it is not
                     var dot = new ResetDefaultButton
                     {
                         DefaultValue = true,
-                        Margin = new Thickness(10, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
                         Command = new RelayCommand
                         {
                             Executed = _ =>
@@ -594,15 +626,24 @@ namespace Prisc.UI.Config
                     };
                     ToolTip.SetTip(dot, $"Reset to default ({ValueText(_defaults, field)})");
                     _dots[field] = dot;
+                    AddRow(field.Label, fields.BuildEditor(field), dot);
+                }
 
-                    Grid.SetRow(label, i);
-                    Grid.SetRow(editor, i);
-                    Grid.SetRow(dot, i);
-                    Grid.SetColumn(editor, 1);
-                    Grid.SetColumn(dot, 2);
-                    grid.Children.Add(label);
-                    grid.Children.Add(editor);
-                    grid.Children.Add(dot);
+                if (DrawingCanvas.CanLockTool(Tool))
+                {
+                    var locked = new CheckBox { Margin = new Thickness(4, 0, 0, 0) }; // in line with the fields above
+                    Avalonia.Automation.AutomationProperties.SetName(locked, "Locked");
+                    ToolTip.SetTip(locked, "Keep the tool active after you use it, instead of going back to Selection");
+                    locked.Bind(ToggleButton.IsCheckedProperty,
+                        new Binding(nameof(SavedToolSettings.Locked)) { Source = settings, Mode = BindingMode.TwoWay });
+
+                    _lockedDot = new ResetDefaultButton
+                    {
+                        DefaultValue = false,
+                        Command = new RelayCommand { Executed = _ => settings.Locked = false },
+                    };
+                    ToolTip.SetTip(_lockedDot, "Reset to default (unlocked)");
+                    AddRow("Locked", locked, _lockedDot);
                 }
 
                 return grid;

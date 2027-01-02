@@ -569,6 +569,45 @@ namespace Prisc.Drawing.Tests
         }
 
         // ====================================================================
+        // Locked tools
+        // ====================================================================
+
+        [AvaloniaTheory]
+        [InlineData(ToolType.Pixelate)]
+        [InlineData(ToolType.BucketFill)]
+        public void LockedTool_StaysActive_AndSelectsNothing(ToolType tool)
+        {
+            // two white areas, split by a black bar
+            using var s = new Scene((x, _) => x is >= 90 and < 110 ? Colors.Black : Colors.White);
+            s.Canvas.Tool = tool;
+            s.Canvas.ToggleToolLock();
+
+            void Use(double x, int clicks)
+            {
+                s.Press(s.At(x, 20), clicks);
+                s.Move(s.At(x + 40, 60));
+                s.Release(s.At(x + 40, 60));
+            }
+
+            Use(20, 1);
+            Assert.Single(s.Image.Effects);
+            Assert.Equal((tool, true), (s.Canvas.Tool, s.Canvas.IsToolLocked));
+            Assert.Null(s.Canvas.SelectedEffect);
+            Assert.Equal(0, s.Canvas.SelectedCount);
+            Assert.True(s.Canvas.SubjectSkill.HasFlag(tool == ToolType.Pixelate ? Skill.BlurRadius : Skill.Tolerance)); // the bar is the tool's
+
+            Use(130, 2); // a quick second press is not a double-click
+            Assert.Equal(2, s.Image.Effects.Count);
+            Assert.Null(s.Canvas.SelectedEffect);
+            Assert.Equal(tool, s.Canvas.Tool);
+
+            s.Canvas.ToggleToolLock();
+            Use(20, 1);
+            Assert.Equal(ToolType.Pointer, s.Canvas.Tool);
+            Assert.Same(s.Image.Effects[^1], s.Canvas.SelectedEffect);
+        }
+
+        // ====================================================================
         // Property bar
         // ====================================================================
 

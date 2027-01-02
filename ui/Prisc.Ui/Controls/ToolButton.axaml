@@ -18,9 +18,30 @@
         <Setter Property="Margin" Value="0" />
         <Setter Property="CornerRadius" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
+        <!-- the lock tab is drawn past the right edge -->
+        <Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="LockBackground" Value="#C9C9C9" />
+        <Setter Property="LockForeground" Value="#2B2B2B" />
         <Setter Property="Template">
             <ControlTemplate>
                 <Grid>
+                    <!-- The lock tab: the button's own shape, moved out to the right from underneath
+                         it by ToolButton while the button is checked and locked. The padlock is
+                         centred in the 16px that stick out. -->
+                    <Border Name="PART_LockTab"
+                            Background="{TemplateBinding LockBackground}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            IsHitTestVisible="False"
+                            Opacity="0">
+                        <Path Width="10"
+                              Height="11"
+                              Margin="0,0,3,0"
+                              HorizontalAlignment="Right"
+                              VerticalAlignment="Center"
+                              Data="{DynamicResource IconLock}"
+                              Fill="{TemplateBinding LockForeground}"
+                              Stretch="Uniform" />
+                    </Border>
                     <Border Name="_bg"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
@@ -68,6 +89,24 @@
                                 <DoubleTransition Property="Opacity" Duration="0:0:0.1" />
                             </Transitions>
                         </Border.Transitions>
+                    </Border>
+                    <!-- Stands in for the lock tab when another button is directly to the right. -->
+                    <Border Name="PART_LockBadge"
+                            Width="13"
+                            Height="13"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Background="{TemplateBinding LockBackground}"
+                            CornerRadius="4"
+                            IsHitTestVisible="False"
+                            Opacity="0">
+                        <Path Width="8"
+                              Height="9"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Data="{DynamicResource IconLock}"
+                              Fill="{TemplateBinding LockForeground}"
+                              Stretch="Uniform" />
                     </Border>
                 </Grid>
             </ControlTemplate>

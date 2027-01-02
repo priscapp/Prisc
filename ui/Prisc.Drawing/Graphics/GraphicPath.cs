@@ -571,7 +571,7 @@ namespace Prisc.Drawing.Graphics
             // first press of this double-click re-entered it on an end anchor) falls through
             if (pen.IsExtending(this) && pen.Finish(canvas))
             {
-                canvas.Tool = ToolType.Pointer;
+                canvas.OnToolGestureEnded();
                 return;
             }
 

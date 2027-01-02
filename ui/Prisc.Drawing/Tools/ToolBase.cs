@@ -100,7 +100,7 @@ namespace Prisc.Drawing.Tools
                 AbortOperation(canvas);
             }
 
-            // the editor reverts to the pointer; the overlay keeps the tool (sticky)
+            // the editor reverts to the pointer; a locked tool and the overlay's stay active
             canvas.OnToolGestureEnded();
         }
 

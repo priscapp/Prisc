@@ -38,6 +38,13 @@
         <Setter Property="Foreground" Value="White" />
     </Style>
 
+    <!--  The lock tab beside the active tool (see ToolButton.IsLocked): a pale tint of the accent
+          with a dark ink of it, published by AccentTheme.  -->
+    <Style Selector="Grid.modern controls|DockAndWrapPanel.chromeBar controls|ToolButton">
+        <Setter Property="LockBackground" Value="{DynamicResource PriscToolLockBrush}" />
+        <Setter Property="LockForeground" Value="{DynamicResource PriscToolLockInkBrush}" />
+    </Style>
+
     <!--  The theme's own hover fill, not the template's white veil: a white veil over #FAFAFA is
           no hover at all.  -->
     <Style Selector="Grid.modern controls|DockAndWrapPanel.chromeBar controls|ToolButton /template/ Border#_hover">

@@ -64,6 +64,16 @@ namespace Prisc.UI.Controls
             c.SetValue(IsOverflowButtonProperty, value);
         }
 
+        public static readonly AttachedProperty<bool> HasNeighborAtRightProperty =
+            AvaloniaProperty.RegisterAttached<DockAndWrapPanel, Control, bool>("HasNeighborAtRight", false);
+
+        /// <summary>Set by a vertical strip's arrange on each child that has another one directly to
+        /// its right, in the next lane, so nothing of it may overhang on that side.</summary>
+        public static bool GetHasNeighborAtRight(Control c)
+        {
+            return c.GetValue(HasNeighborAtRightProperty);
+        }
+
         /// <summary>The children the last arrange hid, overflow button included.</summary>
         private HashSet<Control> _hidden = new HashSet<Control>();
 
@@ -232,9 +242,25 @@ namespace Prisc.UI.Controls
 
         protected override Size ArrangeOverride(Size finalSize)
         {
-            if (HideOverflow)
-                return ArrangeSingleLine(finalSize);
+            var size = HideOverflow ? ArrangeSingleLine(finalSize) : ArrangeWrapped(finalSize);
+            if (Orientation == Orientation.Vertical)
+                UpdateNeighbors();
+            return size;
+        }
 
+        private void UpdateNeighbors()
+        {
+            var shown = Children.Where(c => c != null && c.IsVisible && !_hidden.Contains(c)).ToList();
+            foreach (var child in shown)
+            {
+                var b = child.Bounds;
+                child.SetValue(HasNeighborAtRightProperty, shown.Any(o => o.Bounds.X >= b.Right - 0.5
+                    && o.Bounds.Y < b.Bottom - 0.5 && o.Bounds.Bottom > b.Y + 0.5));
+            }
+        }
+
+        private Size ArrangeWrapped(Size finalSize)
+        {
             // wrapping hides nothing but the overflow button
             var hidden = new HashSet<Control>();
             foreach (var child in Children)

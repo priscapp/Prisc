@@ -140,6 +140,15 @@ namespace Prisc.Config
             set => Set(ref _scale, value);
         }
 
+        /// <summary>The tool starts out locked each time it is picked up in the image editor: it stays
+        /// active after use instead of going back to the pointer. Only the starting state; toggling
+        /// the lock in the editor never writes it.</summary>
+        public bool Locked
+        {
+            get => _locked ?? false;
+            set => Set(ref _locked, value);
+        }
+
         public const double DefaultTolerance = 10;
 
         /// <summary>How far from the clicked color a bucket fill reaches, in percent.</summary>
@@ -219,6 +228,7 @@ namespace Prisc.Config
             FillColor = d.FillColor;
             AutoFill = d.AutoFill;
             Scale = d.Scale;
+            Locked = d.Locked;
             Tolerance = d.Tolerance;
             Contiguous = d.Contiguous;
         }
@@ -241,6 +251,7 @@ namespace Prisc.Config
             _scale = _scale,
             _fillColor = _fillColor,
             _autoFill = _autoFill,
+            _locked = _locked,
             _tolerance = _tolerance,
             _contiguous = _contiguous,
         };
@@ -259,6 +270,7 @@ namespace Prisc.Config
         private double? _scale;
         private Color? _fillColor;
         private bool? _autoFill;
+        private bool? _locked;
         private double? _tolerance;
         private bool? _contiguous;
     }
@@ -341,7 +353,7 @@ namespace Prisc.Config
 
         [Category("Image Editor")]
         [DisplayName("Tool defaults")]
-        [Description("Each drawing tool remembers the style you last drew with. Change or reset any of them here.")]
+        [Description("Each drawing tool remembers the style you last drew with. Change or reset any of them here, or lock a tool to keep it active after use.")]
         [ConfigurationKeyName("ToolsV2"), JsonPropertyName("ToolsV2")] // V2: reset for everyone after the tool rework
         public Dictionary<ToolType, SavedToolSettings> Tools
         {

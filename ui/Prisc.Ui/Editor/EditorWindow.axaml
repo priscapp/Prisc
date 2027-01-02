@@ -558,9 +558,12 @@
             <!--  ItemWidth is required for DockToEnd to work in a vertical panel (see
                   DockAndWrapPanel.canDock); it and the strip margin are set per chrome above,
                   since the button is 30px dense and 40px modern.  -->
+            <!--  Above the canvas and its outline in z-order: the active tool's lock tab overhangs
+                  the strip.  -->
             <controls:DockAndWrapPanel
                 x:Name="ToolBar"
                 Grid.Column="0"
+                ZIndex="3"
                 Classes="chromeBar tipBridge"
                 Orientation="Vertical"
                 UseLayoutRounding="True">

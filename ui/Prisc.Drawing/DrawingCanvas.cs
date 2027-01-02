@@ -139,6 +139,9 @@ namespace Prisc.Drawing
         public static readonly StyledProperty<bool> IsOverlayModeProperty =
             AvaloniaProperty.Register<DrawingCanvas, bool>(nameof(IsOverlayMode));
 
+        public static readonly DirectProperty<DrawingCanvas, bool> IsToolLockedProperty =
+            AvaloniaProperty.RegisterDirect<DrawingCanvas, bool>(nameof(IsToolLocked), o => o.IsToolLocked);
+
         public static readonly StyledProperty<ZoomSampling> ZoomSamplingProperty =
             AvaloniaProperty.Register<DrawingCanvas, ZoomSampling>(nameof(ZoomSampling));
 
@@ -382,6 +385,19 @@ namespace Prisc.Drawing
             set => SetValue(IsOverlayModeProperty, value);
         }
 
+        /// <summary>
+        /// The active tool is locked: it stays active after a gesture, leaving nothing selected, so
+        /// the next press draws again. Starts at the tool's saved <see cref="SavedToolSettings.Locked"/>
+        /// each time a tool becomes active and is toggled from there (<see cref="ToggleToolLock"/>)
+        /// without being saved. Always false for a tool that cannot be locked and in overlay mode,
+        /// where every tool is sticky anyway.
+        /// </summary>
+        public bool IsToolLocked
+        {
+            get => _isToolLocked;
+            private set => SetAndRaise(IsToolLockedProperty, ref _isToolLocked, value);
+        }
+
         // ====================================================================
         // Public surface
         // ====================================================================
@@ -474,6 +490,11 @@ namespace Prisc.Drawing
         private readonly RelayCommand[] _allCommands;
         private bool _isToolMouseDown;
         private bool _isAutoFit;
+
+        // the lock of the active tool, and the saved setting it was last taken from: only a change
+        // of that setting overrides a lock toggled by hand (see SyncSavedToolLock)
+        private bool _isToolLocked;
+        private bool _savedToolLock;
 
         // pointer / capture state (decision table #5/#6/#8)
         private IPointer _capturedPointer;
@@ -936,12 +957,86 @@ namespace Prisc.Drawing
             _syncStateForced = true;
 
             CurrentTool = desc;
+            _savedToolLock = GetSavedToolLock(newValue);
+            IsToolLocked = _savedToolLock;
             CurrentTool.Instance.SetCursor(this);
             SetHoveredGraphic(null);
             SetHoveredGraphics(null);
             _artworkView?.InvalidateVisual(); // effect outlines come and go with the pointer tool
 
             SyncObjectState();
+        }
+
+        // ====================================================================
+        // Tool lock
+        // ====================================================================
+
+        /// <summary>Whether <paramref name="tool"/> can be locked: every tool that would otherwise go
+        /// back to the pointer after use. The pointer and panning never do, and neither does the
+        /// eraser.</summary>
+        public static bool CanLockTool(ToolType tool) => ToolKinds.ContainsKey(tool) && tool != ToolType.Pointer;
+
+        /// <summary>The tool stays active after a gesture: it is locked, or this is the overlay.</summary>
+        internal bool KeepsTool => IsOverlayMode || IsToolLocked;
+
+        /// <summary>The persisted setting, read without creating an entry for the tool. Not through
+        /// <see cref="ToolSettingsResolver"/>: that may hand back a style saved for one window, and
+        /// the lock is not part of a style.</summary>
+        private bool GetSavedToolLock(ToolType tool)
+            => !IsOverlayMode && CanLockTool(tool)
+               && SettingsRoot.Current?.Editor.Tools is { } tools
+               && tools.TryGetValue(tool, out var settings) && settings is { Locked: true };
+
+        /// <summary>Locks or unlocks the active tool until it stops being active. The saved setting is
+        /// not touched. No-op for a tool that cannot be locked.</summary>
+        public void ToggleToolLock()
+        {
+            if (!IsOverlayMode && CanLockTool(Tool))
+                SetToolLocked(!IsToolLocked);
+        }
+
+        /// <summary>Brings the active tool's lock in line with its saved setting when that setting has
+        /// changed since the tool became active. Safe to call for any settings change: one that left
+        /// the lock alone does not undo a lock toggled by hand.</summary>
+        public void SyncSavedToolLock()
+        {
+            var saved = GetSavedToolLock(Tool);
+            if (saved == _savedToolLock)
+                return;
+
+            _savedToolLock = saved;
+            SetToolLocked(saved);
+        }
+
+        private void SetToolLocked(bool locked)
+        {
+            if (locked == IsToolLocked)
+                return;
+
+            // an open text edit belongs to the lock it was started under (what is left selected
+            // afterwards, whether the next press draws), so it ends with it
+            CommitTextEdit();
+            IsToolLocked = locked;
+            CurrentTool.Instance.OnMouseLeave(this); // drop hover chrome only the other state offers
+        }
+
+        /// <summary>The active tool with its lock, for a momentary detour to another tool.</summary>
+        public readonly record struct ToolState(ToolType Tool, bool Locked, bool SavedLock);
+
+        /// <summary>What <see cref="RestoreToolState"/> needs to come back from a detour (holding Space
+        /// to pan) as if the tool had been active throughout.</summary>
+        public ToolState CaptureToolState() => new(Tool, IsToolLocked, _savedToolLock);
+
+        /// <summary>Makes the captured tool active again with the lock it had, unless its saved setting
+        /// changed in the meantime. Leaves the lock alone if the tool is active already.</summary>
+        public void RestoreToolState(ToolState state)
+        {
+            if (Tool == state.Tool)
+                return;
+
+            Tool = state.Tool;
+            if (_savedToolLock == state.SavedLock)
+                SetToolLocked(state.Locked);
         }
 
         private void OnOverlayModeChanged(bool overlay)
@@ -1897,14 +1992,14 @@ namespace Prisc.Drawing
         }
 
         /// <summary>
-        /// A one-shot drawing tool's gesture is over (ToolBase.OnMouseUp). The editor hands the
-        /// result to the pointer, selected, for immediate editing; the overlay keeps the tool
-        /// (so the next press draws again) and leaves nothing selected — editing there is the
-        /// select tool's job, picked on purpose.
+        /// A one-shot drawing tool's gesture is over (ToolBase.OnMouseUp), or the pen has finished a
+        /// path. The editor hands the result to the pointer, selected, for immediate editing; a
+        /// locked tool and the overlay keep the tool (so the next press draws again) and leave
+        /// nothing selected — editing is then the select tool's job, picked on purpose.
         /// </summary>
         internal void OnToolGestureEnded()
         {
-            if (IsOverlayMode)
+            if (KeepsTool)
             {
                 UnselectAll();
                 CurrentTool.Instance.SetCursor(this);
@@ -2277,18 +2372,19 @@ namespace Prisc.Drawing
             var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
             if (kind == PointerUpdateKind.LeftButtonPressed)
             {
-                // overlay: a press that ended a text edit only commits it — with the text tool
-                // sticky, letting it through would open a new box on every commit click
-                if (IsOverlayMode && wasEditing)
+                // overlay or locked tool: a press that ended a text edit only commits it — with the
+                // text tool sticky, letting it through would open a new box on every commit click
+                if (KeepsTool && wasEditing)
                 {
                     e.Handled = true;
                     return;
                 }
 
                 // the eraser and the bucket fill treat a double-click as two clicks (they have
-                // nothing to activate), and so do the overlay's drawing tools (they are sticky: a quick second press draws
-                // again); only its select tool hands a double-click to Activate
-                if (e.ClickCount == 2 && (!IsOverlayMode || Tool == ToolType.Pointer) 
+                // nothing to activate), and so do locked tools and the overlay's drawing tools (they
+                // are sticky: a quick second press draws again); there only the select tool hands a
+                // double-click to Activate
+                if (e.ClickCount == 2 && (!KeepsTool || Tool == ToolType.Pointer)
                     && Tool != ToolType.Eraser && Tool != ToolType.BucketFill)
                 {
                     // on double click, execute GraphicBase.Activate().
@@ -2313,7 +2409,10 @@ namespace Prisc.Drawing
                 if (IsOverlayMode)
                     return;
 
-                // fake a mouse up for left mouse button if user is in the middle of an operation
+                // fake a mouse up for left mouse button if user is in the middle of an operation.
+                // The right button always goes to the pointer, so a locked tool ends its gesture
+                // as an unlocked one would
+                IsToolLocked = false;
                 _isToolMouseDown = false;
                 CurrentTool.Instance.OnMouseUp(this, s with { LeftPressed = false });
                 Tool = ToolType.Pointer;
@@ -2385,7 +2484,8 @@ namespace Prisc.Drawing
             _capturedPointer = null;
             if (_isToolMouseDown)
             {
-                CancelCurrentOperation();
+                // nobody asked to leave the tool: only the gesture is lost
+                CancelCurrentOperation(keepTool: KeepsTool);
             }
         }
 
@@ -2557,7 +2657,11 @@ namespace Prisc.Drawing
             }
         }
 
-        public void CancelCurrentOperation()
+        /// <summary>Aborts the gesture in progress, leaves nothing selected and returns to the pointer,
+        /// from a locked tool too (Escape). The overlay keeps its tool.</summary>
+        public void CancelCurrentOperation() => CancelCurrentOperation(keepTool: IsOverlayMode);
+
+        private void CancelCurrentOperation(bool keepTool)
         {
             if (Tool == ToolType.Pointer)
             {
@@ -2583,15 +2687,14 @@ namespace Prisc.Drawing
             }
 
             // the overlay's tools are sticky: cancelling aborts the gesture but keeps the tool
-            // (and its cursor). The other revert-to-pointer sites — ToolPen's Enter and close,
-            // GraphicPath's double-click finish — belong to the pen, which the overlay never offers.
-            if (!IsOverlayMode)
+            // (and its cursor), and so does losing the pointer capture under a locked tool
+            if (!keepTool)
                 Tool = ToolType.Pointer;
             _isToolMouseDown = false;
             GraphicsList.RequestValidation(); // the gesture may have cleared Bounds caches without a raise
 
             this.ReleaseMouseCapture();
-            if (IsOverlayMode)
+            if (keepTool)
                 CurrentTool.Instance.SetCursor(this);
             else
                 this.Cursor = HelperFunctions.DefaultCursor;

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -21,12 +22,13 @@ namespace Prisc.UI.Controls
     /// both editors) and is handed straight back in the events.</summary>
     public sealed class CustomizeToolbarItem
     {
-        public CustomizeToolbarItem(string key, string displayName, bool isVisible, bool canHide = true)
+        public CustomizeToolbarItem(string key, string displayName, bool isVisible, bool canHide = true, bool? isLocked = null)
         {
             Key = key;
             DisplayName = displayName;
             IsVisible = isVisible;
             CanHide = canHide;
+            IsLocked = isLocked;
         }
 
         public string Key { get; }
@@ -39,6 +41,10 @@ namespace Prisc.UI.Controls
         /// <summary>False for a tool the strip cannot do without (the image editor's pointer):
         /// the row is still there and still draggable, but its checkbox is disabled.</summary>
         public bool CanHide { get; }
+
+        /// <summary>Whether the tool starts out locked — the padlock's state. Null for a tool with no
+        /// lock (every one of the video editor's): the row then has no padlock.</summary>
+        public bool? IsLocked { get; }
     }
 
     public sealed class CustomizeToolbarVisibilityEventArgs : EventArgs
@@ -52,6 +58,19 @@ namespace Prisc.UI.Controls
         public string Key { get; }
 
         public bool IsVisible { get; }
+    }
+
+    public sealed class CustomizeToolbarLockEventArgs : EventArgs
+    {
+        public CustomizeToolbarLockEventArgs(string key, bool isLocked)
+        {
+            Key = key;
+            IsLocked = isLocked;
+        }
+
+        public string Key { get; }
+
+        public bool IsLocked { get; }
     }
 
     public sealed class CustomizeToolbarMoveEventArgs : EventArgs
@@ -74,8 +93,8 @@ namespace Prisc.UI.Controls
     }
 
     /// <summary>
-    /// The "Customize toolbar" flyout both editors hang off their tool strip: a checkbox and a
-    /// drag grip per tool, the editor-chrome picker, and the reset buttons. The control owns the
+    /// The "Customize toolbar" flyout both editors hang off their tool strip: a checkbox, a
+    /// drag grip and (where the host's tools lock) a padlock per tool, the editor-chrome picker, and the reset buttons. The control owns the
     /// interaction (reorder drag, keyboard focus, Escape, light dismiss) and nothing else — the
     /// host supplies the rows through <see cref="ItemsProvider"/> and acts on the events, which
     /// is where every editor-specific rule (what may be hidden, how the order is persisted, what
@@ -98,7 +117,7 @@ namespace Prisc.UI.Controls
         private readonly List<string> _rowKeys = new List<string>();
 
         /// <summary>The checkbox of each row, in display order. Tab reaches these, the layout
-        /// picker and the reset buttons; the grips stay out of it, being pointer-only by nature
+        /// picker, the reset buttons and the padlocks; the grips stay out of it, being pointer-only by nature
         /// (the rows reorder from the keyboard through the checkboxes instead).</summary>
         private readonly List<CheckBox> _checks = new List<CheckBox>();
 
@@ -176,6 +195,10 @@ namespace Prisc.UI.Controls
         /// flyout does not rebuild itself, so the keyboard stays on the box that was just used.</summary>
         public event EventHandler<CustomizeToolbarVisibilityEventArgs> VisibilityChanged;
 
+        /// <summary>A padlock was toggled. The host persists it; as with the checkboxes, the flyout does
+        /// not rebuild itself.</summary>
+        public event EventHandler<CustomizeToolbarLockEventArgs> LockChanged;
+
         /// <summary>A row was dragged to a new position. The host reorders and persists, then
         /// calls <see cref="Rebuild"/> with the moved key to put the rows back in step.</summary>
         public event EventHandler<CustomizeToolbarMoveEventArgs> Moved;
@@ -235,7 +258,7 @@ namespace Prisc.UI.Controls
             var row = new Grid
             {
                 Height = 28,
-                ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
+                ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
             };
 
             // drag grip, leftmost; the cell is reserved on every row so the checkboxes stay on one
@@ -274,9 +297,44 @@ namespace Prisc.UI.Controls
             Grid.SetColumn(label, 2);
             row.Children.Add(label);
 
+            if (item.IsLocked is { } locked)
+            {
+                var padlock = BuildLockButton(item, locked);
+                Grid.SetColumn(padlock, 3);
+                row.Children.Add(padlock);
+            }
+
             _rowKeys.Add(key);
             _checks.Add(check);
             return row;
+        }
+
+        /// <summary>The padlock at the end of a row. A plain icon button that swaps its glyph, like the
+        /// layers panel's: closed and in full ink when the tool is locked, open and faint when not.</summary>
+        private Button BuildLockButton(CustomizeToolbarItem item, bool locked)
+        {
+            var button = new Button { Theme = RowIconButton.Theme, Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
+            button.Classes.Add("lockToggle");
+
+            void Show()
+            {
+                var icon = this.TryFindResource(locked ? "IconLock" : "IconLockOpen", out var value) ? value as Geometry : null;
+                var ink = locked ? ThemeBrush("SemiColorText0", Brushes.White) : ThemeBrush("SemiColorText3", _gripFallback);
+                button.Content = new GlyphIcon(icon, ink) { Width = 14, Height = 14 };
+                ToolTip.SetTip(button, locked
+                    ? "Locked: stays active after you use it"
+                    : "Unlocked: goes back to Selection after you use it");
+                AutomationProperties.SetName(button, $"{item.DisplayName}, {(locked ? "locked" : "unlocked")}");
+            }
+
+            Show();
+            button.Click += (_, _) =>
+            {
+                locked = !locked;
+                Show();
+                LockChanged?.Invoke(this, new CustomizeToolbarLockEventArgs(item.Key, locked));
+            };
+            return button;
         }
 
         private IBrush ThemeBrush(string key, IBrush fallback)

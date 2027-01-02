@@ -237,8 +237,8 @@ namespace Prisc.Drawing.Tools
                     // otherwise, revert it to it's previous text
                     _editText.Body = _oldText;
                     _editText.Editing = false;
-                    // the overlay leaves nothing selected, unless the edit came from its select tool
-                    _editText.IsSelected = !canvas.IsOverlayMode || canvas.Tool == ToolType.Pointer;
+                    // a sticky tool leaves nothing selected, unless the edit came from the select tool
+                    _editText.IsSelected = !canvas.KeepsTool || canvas.Tool == ToolType.Pointer;
                 }
 
                 _editText = null;
@@ -277,8 +277,8 @@ namespace Prisc.Drawing.Tools
             }
 
             _editText.Editing = false;
-            // the overlay leaves nothing selected, unless the edit came from its select tool
-            _editText.IsSelected = !drawingCanvas.IsOverlayMode || drawingCanvas.Tool == ToolType.Pointer;
+            // a sticky tool leaves nothing selected, unless the edit came from the select tool
+            _editText.IsSelected = !drawingCanvas.KeepsTool || drawingCanvas.Tool == ToolType.Pointer;
 
             // null the fields before removal so re-entrant LostFocus is a no-op (see AbortOperation)
             var txtBox = _txtBox;
