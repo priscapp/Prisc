@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use winit::window::Window;
 
-use crate::filename_pattern::suggested_file_name;
+use crate::filename_pattern::{has_media_extension, suggested_file_name};
 use crate::image_extract::{
     apply_rounded_corners, composite_cursor_rgba, corners_to_round, extract_selection_rgba, extract_selection_rgba_with_peek,
 };
@@ -250,7 +250,13 @@ pub fn save_to_file_with_peek(
         Some("png") => image::ImageFormat::Png,
         Some("jpg") | Some("jpeg") => image::ImageFormat::Jpeg,
         _ => {
-            path.set_extension("png");
+            // another format's extension is replaced; anything else after a dot is part of the
+            // name ("05.03.2025")
+            if has_media_extension(&path) {
+                path.set_extension("png");
+            } else {
+                path.as_mut_os_string().push(".png");
+            }
             image::ImageFormat::Png
         }
     };

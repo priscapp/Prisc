@@ -249,15 +249,14 @@ namespace Prisc.UI
         /// (the WAIT gate, §4.2/F6).</summary>
         public async void StartRecording()
         {
+            // outside the try: its finally clears _starting, which belongs to the start already in
+            // flight when a second press is turned away here.
+            if (IsRecording || _starting || _initializing || _closing || !_initialized)
+                return;
+            _starting = true;
+
             try
             {
-                if (IsRecording || _starting || _initializing || _closing)
-                    return;
-
-                if (!_initialized)
-                    return;
-                _starting = true;
-
                 // the settings file always lists the devices; the Capture* toggles are runtime
                 // mutes, re-applied here in case a configure rebuilt the sources.
                 ApplyCaptureMutes();

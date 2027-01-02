@@ -96,7 +96,7 @@ namespace Prisc.UI
             // an extension typed into the pattern would be doubled by the one appended to it.
             if (String.IsNullOrWhiteSpace(pattern))
                 pattern = SettingsCapture.DefaultFilenamePattern;
-            pattern = Path.GetFileNameWithoutExtension(pattern);
+            pattern = PathConstants.GetPatternWithoutExtension(pattern);
 
             string name;
             try

@@ -54,7 +54,7 @@ namespace Prisc.UI
             var pattern = settings?.FilenamePattern;
             if (String.IsNullOrWhiteSpace(pattern))
                 pattern = SharedDefaults.DefaultFilenamePattern;
-            pattern = Path.GetFileNameWithoutExtension(pattern);
+            pattern = PathConstants.GetPatternWithoutExtension(pattern);
 
             string name;
             try
