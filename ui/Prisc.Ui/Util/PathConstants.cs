@@ -140,6 +140,24 @@ namespace Prisc
         public static string GetDatedFileName(string name, string extension) =>
             name + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + "." + extension.TrimStart('.');
 
+        // keep in step with PATTERN_EXTENSIONS in crates/prisc_capture/src/filename_pattern.rs
+        private static readonly string[] PatternExtensions =
+        {
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif", ".heic", ".mp4", ".mkv", ".mov", ".webm",
+        };
+
+        /// <summary>A filename pattern without the extension a user may have typed into it, which
+        /// would be doubled by the one appended to the rendered name. Only image and video extensions
+        /// are taken off: in a dotted date ("dd.MM.yyyy") what follows the last dot is part of the
+        /// name.</summary>
+        public static string GetPatternWithoutExtension(string pattern)
+        {
+            var name = Path.GetFileName(pattern.Trim());
+            return PatternExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase)
+                ? Path.GetFileNameWithoutExtension(name)
+                : name;
+        }
+
         /// <summary>The pattern rendered for now, with a " (n)" suffix past any name already in the
         /// directory. Always the invariant culture: the overlay renders the same setting in Rust
         /// (<c>crates/prisc_capture/src/filename_pattern.rs</c>: Gregorian, literal separators, English

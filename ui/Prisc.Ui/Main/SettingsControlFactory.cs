@@ -747,7 +747,7 @@ namespace Prisc.UI.Config
                 if (String.IsNullOrWhiteSpace(pattern))
                     pattern = SettingsCapture.DefaultFilenamePattern;
 
-                var name = DateTime.Now.ToString(System.IO.Path.GetFileNameWithoutExtension(pattern), CultureInfo.InvariantCulture);
+                var name = DateTime.Now.ToString(PathConstants.GetPatternWithoutExtension(pattern), CultureInfo.InvariantCulture);
                 if (name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
                     return "⚠ The pattern produces characters that are not allowed in file names.";
 

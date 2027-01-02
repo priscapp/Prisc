@@ -592,7 +592,7 @@ namespace Prisc
         {
             var filePattern = SettingsRoot.Current.Capture.FilenamePattern;
             filePattern ??= SharedDefaults.DefaultFilenamePattern;
-            filePattern = Path.GetFileNameWithoutExtension(filePattern);
+            filePattern = PathConstants.GetPatternWithoutExtension(filePattern);
             return DateTime.Now.ToString(filePattern, CultureInfo.InvariantCulture) + extension;
         }
 

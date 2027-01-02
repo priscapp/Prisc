@@ -31,6 +31,25 @@ pub use prisc_shared::contract::defaults::DEFAULT_FILENAME_PATTERN;
 /// bound in `PathConstants.GetFreePatternFileName`.
 const MAX_COLLISION_SUFFIX: u32 = 100;
 
+/// The extensions taken off the end of a pattern. Only these: in a dotted date
+/// (`dd.MM.yyyy`) what follows the last dot is part of the name. Keep in step with
+/// `PathConstants.PatternExtensions` in C#.
+const PATTERN_EXTENSIONS: [&str; 14] = [
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic", "mp4", "mkv", "mov", "webm",
+];
+
+/// Whether `path` ends in an image or video extension, rather than in a name that
+/// merely has a dot in it.
+pub fn has_media_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            PATTERN_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(e))
+        })
+}
+
 /// Broken-down local time, the only input the renderer needs. Split out from
 /// the platform call so the formatting can be tested against a fixed instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,11 +83,14 @@ pub fn suggested_file_name(directory: Option<&Path>, pattern: &str) -> String {
 fn suggested_file_name_at(now: LocalTime, directory: Option<&Path>, pattern: &str) -> String {
     // an extension typed into the pattern ("yyyy-MM-dd.png") would otherwise be baked into
     // the name and doubled by the one the dialog appends — the shell strips it too.
-    let pattern = match Path::new(pattern.trim())
-        .file_stem()
-        .and_then(|s| s.to_str())
-    {
-        Some(stem) if !stem.trim().is_empty() => stem,
+    let path = Path::new(pattern.trim());
+    let name = if has_media_extension(path) {
+        path.file_stem()
+    } else {
+        path.file_name()
+    };
+    let pattern = match name.and_then(|s| s.to_str()) {
+        Some(name) if !name.trim().is_empty() => name,
         _ => DEFAULT_FILENAME_PATTERN,
     };
 
@@ -425,6 +447,14 @@ mod tests {
     #[test]
     fn extension_in_the_pattern_is_dropped() {
         assert_eq!(suggested_file_name_at(sample(), None, "yyyy-MM-dd.png"), "2025-03-05");
+        assert_eq!(suggested_file_name_at(sample(), None, "dd.MM.yyyy.PNG"), "05.03.2025");
+    }
+
+    /// A date written with dots has no extension to drop.
+    #[test]
+    fn dotted_date_is_kept_whole() {
+        assert_eq!(suggested_file_name_at(sample(), None, "dd.MM.yyyy"), "05.03.2025");
+        assert_eq!(suggested_file_name_at(sample(), None, "yyyy.MM.dd HH.mm.ss"), "2025.03.05 09.07.03");
     }
 
     /// A pattern that renders to nothing, or to something the OS will not spell,

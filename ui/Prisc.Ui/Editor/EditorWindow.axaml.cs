@@ -1840,7 +1840,7 @@ namespace Prisc.UI
                     Path.GetFileNameWithoutExtension(source));
             }
 
-            var pattern = Path.GetFileNameWithoutExtension(_settings.Capture.FilenamePattern ?? SettingsCapture.DefaultFilenamePattern);
+            var pattern = PathConstants.GetPatternWithoutExtension(_settings.Capture.FilenamePattern ?? SettingsCapture.DefaultFilenamePattern);
             string fileName;
             try {
                 fileName = PathConstants.GetFreePatternFileName(directory, pattern);

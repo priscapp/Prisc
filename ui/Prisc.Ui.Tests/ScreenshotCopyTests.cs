@@ -59,6 +59,21 @@ namespace Prisc.Ui.Tests
             Assert.StartsWith("screenshot_", Path.GetFileName(copy));
         }
 
+        [Theory]
+        [InlineData("dd.MM.yyyy", "dd.MM.yyyy")]
+        [InlineData("yyyy.MM.dd HH.mm.ss", "yyyy.MM.dd HH.mm.ss")]
+        [InlineData("dd.MM.yyyy.png", "dd.MM.yyyy")]
+        [InlineData("yyyy-MM-dd.MP4", "yyyy-MM-dd")]
+        public void Only_a_media_extension_is_taken_off_a_pattern(string pattern, string expected) =>
+            Assert.Equal(expected, PathConstants.GetPatternWithoutExtension(pattern));
+
+        [Fact]
+        public void A_dotted_pattern_names_the_file_in_full()
+        {
+            var copy = ScreenshotCopy.Save(Source(), Path.Combine(_root, "shots"), "'05'.'03'.'2025'");
+            Assert.Equal("05.03.2025.png", Path.GetFileName(copy));
+        }
+
         [Fact]
         public void A_missing_image_writes_nothing()
         {
